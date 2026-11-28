@@ -2,6 +2,9 @@
 // Tab .ino tidak boleh diawali preprocessor directive (bug ##line Arduino IDE).
 #include <Arduino.h>
 #include <memory>
+
+constexpr unsigned long OTA_STALL_TIMEOUT_MS = 30000UL;   // tanpa data sama sekali
+constexpr unsigned long OTA_TOTAL_TIMEOUT_MS = 600000UL;  // batas total unduhan
 // ===========================================================================
 //  OTA (BENERAN)
 // ===========================================================================
@@ -50,15 +53,15 @@ void startOTAUpdate(const String& url, const String& requestId,
     return;
   }
   if (url.length() == 0) {
-    linkSend(String("{\"t\":\"ota_error\",\"id\":\"") + requestId + "\",\"code\":\"manifest_invalid\",\"message\":\"URL kosong\"}");
+    linkSend(String("{\"t\":\"ota_error\",\"id\":\"") + jsonEscape(requestId) + "\",\"code\":\"manifest_invalid\",\"message\":\"URL kosong\"}");
     return;
   }
   if (otaActive) {
-    linkSend(String("{\"t\":\"ota_error\",\"id\":\"") + requestId + "\",\"code\":\"busy\"}");
+    linkSend(String("{\"t\":\"ota_error\",\"id\":\"") + jsonEscape(requestId) + "\",\"code\":\"busy\"}");
     return;
   }
   if (WiFi.status() != WL_CONNECTED) {
-    linkSend(String("{\"t\":\"ota_error\",\"id\":\"") + requestId + "\",\"code\":\"no_wifi\"}");
+    linkSend(String("{\"t\":\"ota_error\",\"id\":\"") + jsonEscape(requestId) + "\",\"code\":\"no_wifi\"}");
     return;
   }
 
@@ -83,14 +86,14 @@ void startOTAUpdate(const String& url, const String& requestId,
   otaPrefs.putInt("tries", 0);   // hitungan boot gagal untuk safeguard bootloop
   otaPrefs.end();
 
-  linkSend(String("{\"t\":\"ota_accepted\",\"id\":\"") + requestId + "\",\"from\":\"" + otaReportedVersion + "\",\"to\":\"" + effectiveTarget + "\"}");
+  linkSend(String("{\"t\":\"ota_accepted\",\"id\":\"") + jsonEscape(requestId) + "\",\"from\":\"" + otaReportedVersion + "\",\"to\":\"" + effectiveTarget + "\"}");
 
   // flashed = true setelah Update.end(true) berhasil. Sebelum itu, kalau OTA
   // gagal, aman untuk membersihkan pending (partisi belum di-swap, jadi tidak
   // akan ada false "rolled_back" report).
   bool flashed = false;
   auto sendError = [&](const char* code, const String& msg) {
-    String errMsg = String("{\"t\":\"ota_error\",\"id\":\"") + requestId + "\",\"code\":\"" + code + "\"";
+    String errMsg = String("{\"t\":\"ota_error\",\"id\":\"") + jsonEscape(requestId) + "\",\"code\":\"" + code + "\"";
     if (msg.length() > 0) errMsg += ",\"message\":\"" + jsonEscape(msg) + "\"";
     errMsg += "}";
     linkSend(errMsg);
@@ -114,7 +117,7 @@ void startOTAUpdate(const String& url, const String& requestId,
     otaActive = false;
   };
 
-  linkSend(String("{\"t\":\"ota_progress\",\"id\":\"") + requestId + "\",\"stage\":\"download\",\"progress\":0}");
+  linkSend(String("{\"t\":\"ota_progress\",\"id\":\"") + jsonEscape(requestId) + "\",\"stage\":\"download\",\"progress\":0}");
   abotLog("INFO", "OTA heap awal %u", (unsigned)ESP.getFreeHeap());
   // Blok TLS 16 KB per arah sulit didapat saat heap terfragmentasi.
   if (ESP.getFreeHeap() < 45000) {
@@ -212,6 +215,7 @@ void startOTAUpdate(const String& url, const String& requestId,
   size_t written = 0;
   uint8_t buffer[1024];
   const unsigned long dlStart = millis();
+  unsigned long lastDataAt = dlStart;
   int lastProgress = -1;
 
   while (written < (size_t)contentLength) {
@@ -228,11 +232,17 @@ void startOTAUpdate(const String& url, const String& requestId,
     if (!http.connected()) break;
     size_t avail = stream->available();
     if (avail == 0) {
-      if (millis() - dlStart > 120000UL) {
+      // V3.53.1: sebelumnya batas 120 s dihitung sejak unduhan mulai, sehingga
+      // biner 2,4 MB di WiFi lambat (< 20 KB/s) selalu gagal. Sekarang yang
+      // dihitung adalah jeda tanpa data, ditambah batas total 10 menit.
+      const unsigned long now = millis();
+      const bool stalled = now - lastDataAt > OTA_STALL_TIMEOUT_MS;
+      const bool tooLong = now - dlStart > OTA_TOTAL_TIMEOUT_MS;
+      if (stalled || tooLong) {
         Update.abort();
         mbedtls_sha256_free(&shaCtx);
         http.end();
-        sendError("download_failed", "timeout 120s");
+        sendError("download_failed", stalled ? "tidak ada data 30s" : "unduhan > 10 menit");
         return;
       }
       delay(1);
@@ -243,6 +253,7 @@ void startOTAUpdate(const String& url, const String& requestId,
 
     size_t readBytes = stream->readBytes(buffer, toRead);
     if (readBytes == 0) continue;
+    lastDataAt = millis();
 
     mbedtls_sha256_update(&shaCtx, buffer, readBytes);
 
@@ -260,7 +271,7 @@ void startOTAUpdate(const String& url, const String& requestId,
     // Kirim ke HP: progress 1% pertama + setiap kelipatan 5%.
     if (progress == 1 || progress / 5 != lastProgress / 5) {
       lastProgress = progress;
-      linkSend(String("{\"t\":\"ota_progress\",\"id\":\"") + requestId + "\",\"stage\":\"download\",\"progress\":" + String(progress) + "}");
+      linkSend(String("{\"t\":\"ota_progress\",\"id\":\"") + jsonEscape(requestId) + "\",\"stage\":\"download\",\"progress\":" + String(progress) + "}");
     }
   }
   http.end();
@@ -278,7 +289,7 @@ void startOTAUpdate(const String& url, const String& requestId,
 
   otaProgress = 100;
   otaStageIdx = 1;  // VERIFIKASI
-  linkSend(String("{\"t\":\"ota_progress\",\"id\":\"") + requestId + "\",\"stage\":\"verify\",\"progress\":100}");
+  linkSend(String("{\"t\":\"ota_progress\",\"id\":\"") + jsonEscape(requestId) + "\",\"stage\":\"verify\",\"progress\":100}");
 
   {  // SHA256 selalu diverifikasi (panjangnya sudah dipastikan 64 di atas)
     String calcHex = "";
@@ -304,7 +315,7 @@ void startOTAUpdate(const String& url, const String& requestId,
   }
 
   otaStageIdx = 2;  // MEMASANG
-  linkSend(String("{\"t\":\"ota_progress\",\"id\":\"") + requestId + "\",\"stage\":\"install\",\"progress\":100}");
+  linkSend(String("{\"t\":\"ota_progress\",\"id\":\"") + jsonEscape(requestId) + "\",\"stage\":\"install\",\"progress\":100}");
 
   if (!Update.end(true)) {
     sendError("write_failed", Update.errorString());
@@ -321,7 +332,7 @@ void startOTAUpdate(const String& url, const String& requestId,
   otaStageIdx = 3;  // SELESAI
   abotLog("INFO", "OTA selesai, restart...");
   Serial.printf("[OTA] sisa stack minimum: %u byte\n", (unsigned)uxTaskGetStackHighWaterMark(NULL));
-  linkSend(String("{\"t\":\"ota_done\",\"id\":\"") + requestId + "\",\"to\":\"" + effectiveTarget + "\"}");
+  linkSend(String("{\"t\":\"ota_done\",\"id\":\"") + jsonEscape(requestId) + "\",\"to\":\"" + effectiveTarget + "\"}");
   delay(1500);
 
   // Matikan sementara watchdog sebelum restart agar tidak bentrok

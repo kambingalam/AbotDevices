@@ -40,6 +40,49 @@ void setup() {
   Serial.println("  VOICE AI: STT Groq + LLM Groq + TTS Google");
   Serial.println("========================================");
 
+  // --- CEK APAKAH INI BOOT PERTAMA SETELAH OTA ---
+  // V3.53.1: dijalankan paling awal supaya crash di init OLED/audio/WiFi
+  // ikut terhitung oleh safeguard bootloop.
+  bootResetReason = resetReasonName(esp_reset_reason());
+  Serial.printf("[BOOT] reset reason: %s\n", bootResetReason);
+
+  otaPrefs.begin("ota", false);
+  pendingOtaVerification = otaPrefs.getBool("pending", false);
+  otaTargetVersion = otaPrefs.getString("target", "");
+  if (pendingOtaVerification) {
+    // Safeguard bootloop: firmware baru yang belum terverifikasi dan sudah
+    // 3x boot tanpa lolos 30 detik -> paksa balik ke slot OTA sebelumnya.
+    int tries = otaPrefs.getInt("tries", 0) + 1;
+    otaPrefs.putInt("tries", tries);
+    Serial.printf("[OTA] boot ke-%d firmware belum terverifikasi\n", tries);
+    if (tries > 3) {
+      const esp_partition_t* other = esp_ota_get_next_update_partition(NULL);
+      otaPrefs.putBool("pending", false);
+      otaPrefs.putInt("tries", 0);
+      otaPrefs.putString("target", "");
+      otaPrefs.putString("le_id", "");
+      otaPrefs.putString("le_code", "rolled_back");
+      otaPrefs.putString("le_msg", String("bootloop di ") + FW_VERSION + ", kembali ke slot lama");
+      otaPrefs.putBool("le_pend", true);
+      otaPrefs.end();
+      if (other != NULL && esp_ota_set_boot_partition(other) == ESP_OK) {
+        Serial.println("[OTA] BOOTLOOP terdeteksi -> kembali ke firmware sebelumnya");
+        delay(300);
+        ESP.restart();
+      }
+      Serial.println("[OTA] rollback gagal (slot lain tidak valid)");
+      pendingOtaVerification = false;
+    } else {
+      otaPrefs.end();
+    }
+  } else {
+    otaPrefs.end();
+  }
+
+  if (pendingOtaVerification) {
+    Serial.printf("[OTA] Menunggu verifikasi untuk versi %s...\n", otaTargetVersion.c_str());
+  }
+
   pinMode(BUTTON_TALK, INPUT_PULLUP);
   pinMode(BUTTON_ACTION, INPUT_PULLUP);
 
@@ -157,47 +200,8 @@ void setup() {
                           &displayTaskHandle, 1);
   Serial.println("[DISPLAY] Display task started on core 1 (~60 FPS)");
 
-  // --- CEK APAKAH INI BOOT PERTAMA SETELAH OTA ---
-  bootTimeMs = millis();
-  bootResetReason = resetReasonName(esp_reset_reason());
-  Serial.printf("[BOOT] reset reason: %s\n", bootResetReason);
+  bootTimeMs = millis();  // patokan verifikasi OTA (30 s berjalan normal)
 
-  otaPrefs.begin("ota", false);
-  pendingOtaVerification = otaPrefs.getBool("pending", false);
-  otaTargetVersion = otaPrefs.getString("target", "");
-  if (pendingOtaVerification) {
-    // Safeguard bootloop: firmware baru yang belum terverifikasi dan sudah
-    // 3x boot tanpa lolos 30 detik -> paksa balik ke slot OTA sebelumnya.
-    int tries = otaPrefs.getInt("tries", 0) + 1;
-    otaPrefs.putInt("tries", tries);
-    Serial.printf("[OTA] boot ke-%d firmware belum terverifikasi\n", tries);
-    if (tries > 3) {
-      const esp_partition_t* other = esp_ota_get_next_update_partition(NULL);
-      otaPrefs.putBool("pending", false);
-      otaPrefs.putInt("tries", 0);
-      otaPrefs.putString("target", "");
-      otaPrefs.putString("le_id", "");
-      otaPrefs.putString("le_code", "rolled_back");
-      otaPrefs.putString("le_msg", String("bootloop di ") + FW_VERSION + ", kembali ke slot lama");
-      otaPrefs.putBool("le_pend", true);
-      otaPrefs.end();
-      if (other != NULL && esp_ota_set_boot_partition(other) == ESP_OK) {
-        Serial.println("[OTA] BOOTLOOP terdeteksi -> kembali ke firmware sebelumnya");
-        delay(300);
-        ESP.restart();
-      }
-      Serial.println("[OTA] rollback gagal (slot lain tidak valid)");
-      pendingOtaVerification = false;
-    } else {
-      otaPrefs.end();
-    }
-  } else {
-    otaPrefs.end();
-  }
-
-  if (pendingOtaVerification) {
-    Serial.printf("[OTA] Menunggu verifikasi untuk versi %s...\n", otaTargetVersion.c_str());
-  }
 }
 
 void loop() {

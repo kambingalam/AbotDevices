@@ -119,8 +119,9 @@ void mqttHeartbeat() {
            "\"maxblk\":%u,\"rssi\":%d,\"rst\":\"%s\",\"route\":%d,\"trip\":%d,\"batt\":100,\"chg\":1}",
            otaReportedVersion.c_str(), millis() / 1000UL,
            (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
+           (unsigned)ESP.getFreePsram(),
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
-           (unsigned)ESP.getFreePsram(), (int)WiFi.RSSI(), bootResetReason,
+           (int)WiFi.RSSI(), bootResetReason,
            routeReady ? 1 : 0, tripActive ? 1 : 0);
 
   if (mqttMutex != nullptr && xSemaphoreTake(mqttMutex, portMAX_DELAY) == pdTRUE) {
@@ -602,6 +603,7 @@ void linkDispatchLine(const String& line) {
   else if (strcmp(t, "trip_end") == 0) onLinkTripEnd();
   else if (strcmp(t, "reset") == 0) onLinkReset();
   else if (strcmp(t, "ping") == 0) onLinkPing();
+  else if (strcmp(t, "status") == 0) linkSendStatusNow();
   else if (strcmp(t, "play") == 0) {
     const String url = String((const char*)(doc["url"] | ""));
     if (url.length() < 10) {
@@ -640,7 +642,7 @@ void linkDispatchLine(const String& line) {
       otaSendErr(rid, "url_denied", "URL firmware bukan dari repo yang diizinkan");
       return;
     }
-    if (otaActive || otaLaunched || otaConfirmActive) {
+    if (otaActive || otaLaunched || otaConfirmActive || otaDeferPending) {
       otaSendErr(rid, "busy", "OTA sudah berjalan atau menunggu konfirmasi");
       return;
     }
@@ -697,17 +699,21 @@ void linkDispatchLine(const String& line) {
   }
 }
 
-void linkReportStatus() {
-  static unsigned long last = 0;
-  if (!hpConnected || millis() - last < LINK_STATUS_MS) return;
-  last = millis();
-
+// Kirim satu pesan status sekarang (dipakai laporan berkala dan perintah "status").
+void linkSendStatusNow() {
   char buf[160];
   snprintf(buf, sizeof(buf),
            "{\"t\":\"status\",\"route\":%d,\"trip\":%d,\"prog\":%.0f,\"step\":%d,\"heap\":%u,\"auth\":%d}",
            routeReady ? 1 : 0, tripActive ? 1 : 0, simulatedRouteDistance,
            activeStep, (unsigned)ESP.getFreeHeap(), isAuthorized ? 1 : 0);
   linkSend(String(buf));
+}
+
+void linkReportStatus() {
+  static unsigned long last = 0;
+  if (!hpConnected || millis() - last < LINK_STATUS_MS) return;
+  last = millis();
+  linkSendStatusNow();
   flushLogRing();
 }
 

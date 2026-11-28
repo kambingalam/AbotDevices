@@ -131,7 +131,7 @@ void ensureWiFiConnected() {
 }
 
 void checkHeapHealth() {
-  if (voicePipelineActive || ttsActive || otaActive) return;
+  if (voicePipelineActive || ttsActive || otaActive || otaLaunched || otaDeferPending) return;
   if (millis() - lastHeapCheck < HEAP_CHECK_INTERVAL_MS) return;
   lastHeapCheck = millis();
   const uint32_t freeHeap = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
