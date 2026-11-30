@@ -11,6 +11,10 @@ constexpr int MIC_SD = 6;
 constexpr int SPK_BCLK = 15;
 constexpr int SPK_LRC = 16;
 constexpr int SPK_DIN = 17;
+// PCB Rev A: SD penguat MAX98357A ke GPIO18 bila JP1 dijembatani 2-3.
+// JP1 1-2 = SD ke 3V3 (penguat selalu aktif); GPIO18 tidak tersambung.
+constexpr int AMP_SD_PIN = 18;
+constexpr unsigned long AMP_IDLE_OFF_MS = 5000;  // penguat mati setelah 5 s tanpa audio
 
 constexpr int AUDIO_SAMPLE_RATE = 16000;
 constexpr i2s_port_t AUDIO_MIC_PORT = I2S_NUM_0;
@@ -60,6 +64,39 @@ bool recAutoFinished = false;
 i2s_chan_handle_t micRxHandle = nullptr;
 
 Audio audioI2S(I2S_NUM_1);
+
+// ---------------------------------------------------------------------------
+//  KENDALI PENGUAT (AMP_SD) - V3.53.2
+//  HIGH (3,3 V) = aktif, kanal kiri (sama dengan JP1 1-2); LOW = shutdown.
+//  Penguat dimatikan saat diam: hemat arus dan tanpa desis dari speaker.
+// ---------------------------------------------------------------------------
+volatile bool ampOn = false;
+volatile unsigned long ampLastActiveMs = 0;
+
+static void ampSet(bool on) {
+  digitalWrite(AMP_SD_PIN, on ? HIGH : LOW);
+  ampOn = on;
+}
+
+void ampBegin() {
+  pinMode(AMP_SD_PIN, OUTPUT);
+  ampSet(false);
+}
+
+// Panggil tepat sebelum memulai audio (TTS, lagu, resume).
+void ampWake() {
+  ampLastActiveMs = millis();
+  if (!ampOn) ampSet(true);
+}
+
+// Dipanggil dari loop(): aktif selama audio berjalan, mati setelah jeda diam.
+void ampUpdate() {
+  if (audioI2S.isRunning()) {
+    ampWake();
+    return;
+  }
+  if (ampOn && millis() - ampLastActiveMs > AMP_IDLE_OFF_MS) ampSet(false);
+}
 volatile bool ttsActive = false;
 volatile bool voicePipelineActive = false;
 volatile bool ttsEof = false;
@@ -260,6 +297,7 @@ static int splitSpeech(const String& text, String* out, int maxOut) {
 
 static bool speakChunk(const String& s) {
   ttsEof = false;
+  ampWake();
   if (!audioI2S.connecttospeech(s.c_str(), "id")) {
     Serial.println("[TTS] connecttospeech gagal");
     return false;

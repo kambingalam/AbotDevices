@@ -119,7 +119,6 @@ static void voiceProcess() {
     voiceReact(CHARACTER_CONFUSED);
     linkSend("{\"t\":\"stt_result\",\"ok\":0}");
     if (sttLastCode != 200 && sttLastCode != 0) speakText("Aku kurang jelas dengar, coba ulangi ya.");
-    sfxPlay(SFX_ERROR);
     return;
   }
 
@@ -170,7 +169,6 @@ static void voiceProcess() {
 
   if (!ok) {
     Serial.printf("[VOICE] LLM gagal (HTTP %d)\n", lastLlmHttp);
-    sfxPlay(SFX_ERROR);
     if (quizWaitingAnswer) {
       say = quizKeywordFallback(transcript);
       voiceTextMode(true);
@@ -196,7 +194,6 @@ static void voiceProcess() {
   Serial.printf("[VOICE] LLM OK (show=%s mood=%s): %s\n",
                 act.show.c_str(), act.mood.c_str(), act.say.c_str());
 
-  sfxPlay(SFX_REPLY);
   voiceApply(act);
   speakText(act.say);
   if (act.more) storyContinue(transcript, act);

@@ -113,16 +113,19 @@ void mqttHeartbeat() {
   if (millis() - last < 10000UL) return;
   last = millis();
 
-  char buf[320];
+  char buf[384];
   snprintf(buf, sizeof(buf),
            "{\"t\":\"hb\",\"ver\":\"%s\",\"up\":%lu,\"heap\":%u,\"minheap\":%u,\"psram\":%u,"
-           "\"maxblk\":%u,\"rssi\":%d,\"rst\":\"%s\",\"route\":%d,\"trip\":%d,\"batt\":100,\"chg\":1}",
+           "\"maxblk\":%u,\"rssi\":%d,\"rst\":\"%s\",\"route\":%d,\"trip\":%d,"
+           "\"batt\":%d,\"chg\":%d,\"bmv\":%d,\"bsrc\":\"%s\",\"amp\":%d}",
            otaReportedVersion.c_str(), millis() / 1000UL,
            (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
            (unsigned)ESP.getFreePsram(),
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
            (int)WiFi.RSSI(), bootResetReason,
-           routeReady ? 1 : 0, tripActive ? 1 : 0);
+           routeReady ? 1 : 0, tripActive ? 1 : 0,
+           batteryReportPercent(), batteryReportCharging(), (int)batMilliVolts,
+           batterySource(), ampOn ? 1 : 0);
 
   if (mqttMutex != nullptr && xSemaphoreTake(mqttMutex, portMAX_DELAY) == pdTRUE) {
     mqttClient.publish(MQTT_TOPIC_STATUS, buf);
@@ -532,6 +535,11 @@ void linkDispatchLine(const String& line) {
     tlsSelfTest();
     return;
   }
+  if (line == "BAT?" && !dispatchFromMqtt) {
+    batterySample();
+    batteryPrintDiag();
+    return;
+  }
   // Provisioning lewat Serial atau BLE (SET/CFG? dirutekan ke cfgHandleLine).
   if (line.startsWith("SET ") || line == "CFG?" || line == "CFG CLEAR") {
     cfgHandleLine(line);
@@ -650,6 +658,15 @@ void linkDispatchLine(const String& line) {
       otaSendErr(rid, "busy", "Selesaikan aktivitas saat ini");
       return;
     }
+    // V3.53.2: lapis kedua syarat min_battery (aplikasi juga memeriksa).
+    // Hanya berlaku bila sensor baterai terbaca (PCB Rev A).
+    const int minBattery = doc["min_battery"] | OTA_MIN_BATTERY_DEFAULT;
+    if (batValid && batPercent < minBattery) {
+      char msg[64];
+      snprintf(msg, sizeof(msg), "Baterai %d%% (minimal %d%%), isi daya dulu", (int)batPercent, minBattery);
+      otaSendErr(rid, "low_battery", msg);
+      return;
+    }
 
     if (dispatchFromMqtt) {
       // Perintah dari jaringan (broker publik): minta persetujuan fisik.
@@ -661,7 +678,6 @@ void linkDispatchLine(const String& line) {
       otaConfirmUntil = otaConfirmStartedAt + OTA_CONFIRM_TIMEOUT_MS;
       otaConfirmActive = true;
       markUserActivity();
-      sfxPlay(SFX_REPLY);
       abotLog("INFO", "OTA menunggu konfirmasi tombol");
       // Jaga agar aplikasi tetap menampilkan "sedang proses" selama menunggu.
       linkSend(String("{\"t\":\"ota_progress\",\"id\":\"") + jsonEscape(rid) + "\",\"stage\":\"manifest\",\"progress\":0,\"message\":\"Tekan ACTION di perangkat untuk konfirmasi\"}");
@@ -701,11 +717,13 @@ void linkDispatchLine(const String& line) {
 
 // Kirim satu pesan status sekarang (dipakai laporan berkala dan perintah "status").
 void linkSendStatusNow() {
-  char buf[160];
+  char buf[224];
   snprintf(buf, sizeof(buf),
-           "{\"t\":\"status\",\"route\":%d,\"trip\":%d,\"prog\":%.0f,\"step\":%d,\"heap\":%u,\"auth\":%d}",
+           "{\"t\":\"status\",\"route\":%d,\"trip\":%d,\"prog\":%.0f,\"step\":%d,\"heap\":%u,\"auth\":%d,"
+           "\"batt\":%d,\"chg\":%d,\"bmv\":%d,\"bsrc\":\"%s\"}",
            routeReady ? 1 : 0, tripActive ? 1 : 0, simulatedRouteDistance,
-           activeStep, (unsigned)ESP.getFreeHeap(), isAuthorized ? 1 : 0);
+           activeStep, (unsigned)ESP.getFreeHeap(), isAuthorized ? 1 : 0,
+           batteryReportPercent(), batteryReportCharging(), (int)batMilliVolts, batterySource());
   linkSend(String(buf));
 }
 

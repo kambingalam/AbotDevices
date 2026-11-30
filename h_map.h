@@ -232,7 +232,6 @@ void handleArrival() {
   lastUserActivityMs = millis();
   linkSend("{\"t\":\"arrived\"}");
   abotLog("INFO", "TUJUAN TERCAPAI");
-  sfxPlay(SFX_ARRIVE);
 }
 
 void renderArrival() {

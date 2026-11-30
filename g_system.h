@@ -42,7 +42,6 @@ void updateButtons() {
       markUserActivity();
       talkPressedAt = now;
       talkLongTriggered = false;
-      sfxPlay(SFX_CLICK);
     } else {
       unsigned long held = now - talkPressedAt;
       if (otaConfirmActive) {
@@ -75,7 +74,6 @@ void updateButtons() {
     if (actionStableState == LOW) {
       markUserActivity();
       actionPressedAt = now;
-      sfxPlay(SFX_CLICK);
     } else {
       unsigned long held = now - actionPressedAt;
       if (otaConfirmActive) {
@@ -104,14 +102,12 @@ void ensureWiFiConnected() {
       wifiRetryMs = WIFI_RETRY_MIN_MS;
       configTime(7 * 3600, 0, "pool.ntp.org", "time.nist.gov");
       abotLog("INFO", "WiFi tersambung");
-      sfxPlay(SFX_WIFI_UP);
     }
     return;
   }
   if (wifiConnected) {
     wifiConnected = false;
     abotLog("WARN", "WiFi koneksi terputus");
-    sfxPlay(SFX_WIFI_DOWN);
     // Beri kesempatan auto-reconnect bawaan dulu sebelum intervensi manual.
     lastWiFiAttempt = millis();
   }
@@ -179,7 +175,6 @@ void startBootTransition() {
   bootTransitionStartedAt = millis();
   roboEyes.setAutoblinker(OFF, 0, 0);
   roboEyes.setIdleMode(OFF, 0, 0);
-  sfxPlay(SFX_BOOT);
   Serial.println("[BOOT] Selesai -> sapaan Abot");
 }
 

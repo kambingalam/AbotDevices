@@ -109,7 +109,9 @@ void setup() {
     Serial.println("[CFG] Ganti: SET topic=abot/<acak-panjang>, lalu samakan di aplikasi HP.");
   }
 
-  sfxBegin();
+
+  ampBegin();      // penguat mati sampai ada audio
+  batteryBegin();
 
   oledProbeAddress();
   u8g2.setBusClock(OLED_I2C_CLOCK_HZ);
@@ -211,8 +213,9 @@ void loop() {
   ensureWiFiConnected();
   bleUpdate();
   checkHeapHealth();
+  batteryUpdate();
+  ampUpdate();
 
-  sfxUpdate();
 
   {
     StateLock lock;

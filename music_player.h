@@ -340,12 +340,12 @@ static bool musicStartTrack(int i) {
   }
   Serial.printf("[MUSIC] Putar #%d: %s\n", i, musicList[i].title.c_str());
 
+  ampWake();
   if (!audioI2S.connecttohost(url.c_str())) {
     Serial.println("[MUSIC] connecttohost gagal");
     return false;
   }
   musicLoadStartMs = millis();
-  sfxPlay(SFX_MUSIC);
   return true;
 }
 
@@ -365,7 +365,6 @@ static void musicOnTrackFail() {
       musicHasStarted = false;
     }
     musicFailStreak = 0;
-    sfxPlay(SFX_ERROR);
     musicSay("Maaf, lagunya gagal diputar. Coba lagi nanti ya.");
     return;
   }
@@ -516,14 +515,12 @@ static void musicServiceRequest() {
   }
 
   if (WiFi.status() != WL_CONNECTED) {
-    sfxPlay(SFX_ERROR);
     musicSay("Koneksi internet lagi putus, musiknya belum bisa diputar.");
     return;
   }
 
   if (cmd == MCMD_PLAY_URL) {
     if (u.length() < 10) {
-      sfxPlay(SFX_ERROR);
       musicSay("Linknya belum ada. Kirim URL file audio ya.");
       return;
     }
@@ -543,11 +540,11 @@ static void musicServiceRequest() {
     }
     delay(100);
     // shortcut: link harus direct audio (mp3/aac), redirect tidak di-resolve
+    ampWake();
     if (!audioI2S.connecttohost(u.c_str())) {
       musicOnTrackFail();
       return;
     }
-    sfxPlay(SFX_MUSIC);
     return;
   }
 
@@ -570,6 +567,7 @@ static void musicServiceRequest() {
 
   if (cmd == MCMD_RESUME) {
     if (musicState == MUS_PAUSED) {
+      ampWake();
       audioI2S.pauseResume();
       StateLock lock;
       musicPausedAccumMs += millis() - musicPauseStartMs;
@@ -607,7 +605,6 @@ static void musicServiceRequest() {
   // --- FIX: JIKA LAGU SPESIFIK TIDAK DITEMUKAN, JANGAN ASAL PUTAR ---
   if (n <= 0 && q.length() > 0) { 
     musicDropStream();
-    sfxPlay(SFX_ERROR);
     String msg = "Maaf, lagu \"" + q + "\" tidak ada di katalog. Coba minta genre lain ya.";
     musicSay(msg);
     return;
@@ -625,7 +622,6 @@ static void musicServiceRequest() {
   }
   if (n <= 0) {
     musicDropStream();
-    sfxPlay(SFX_ERROR);
     musicSay("Maaf, aku belum bisa mengambil lagu sekarang.");
     return;
   }

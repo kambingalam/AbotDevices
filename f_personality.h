@@ -345,7 +345,6 @@ void startListening() {
   overlayListening = true;
 
   setCharacterEmotion(CHARACTER_LISTENING);
-  sfxPlay(SFX_REC_START);
   audioStartRecording();
   Serial.println("[LISTENING] ACTIVE (mic merekam)");
 }
@@ -356,7 +355,6 @@ void stopListening() {
   overlayListening = false;
   listeningState = LISTENING_IDLE;
   conversationActive = false;
-  sfxPlay(SFX_REC_STOP);
   audioStopRecording();
   setCharacterEmotion(CHARACTER_DEFAULT);
   Serial.println("[LISTENING] STOP");

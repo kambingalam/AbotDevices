@@ -9,7 +9,7 @@ void printHelp() {
   Serial.println("C = CONVERSATION ON / X = OFF");
   Serial.println("Q = QUIZ | T = TRIVIA | H = HUMOR | S = STORY");
   Serial.println("D = MUSIK | > = LAGU BERIKUT | F = STOP MUSIK");
-  Serial.println("A = NAVIGATION AI | B = THINKING DEMO | $ = TES BUZZER");
+  Serial.println("A = NAVIGATION AI | B = THINKING DEMO");
   Serial.println("1-6 = preset mata | W = WINK | P/N/E = personality");
   Serial.println("R = RESET GPS | V = REKAM SUARA");
   Serial.println("+ / - = VOLUME | Z = MUTE");
@@ -17,7 +17,7 @@ void printHelp() {
   Serial.println("  SET ssid=NamaWiFi | SET pass=PasswordWiFi");
   Serial.println("  SET groq=gsk_xxx | SET auth=tokenRahasia | SET topic=abot/acak123456");
   Serial.println("  CFG?  |  CFG CLEAR");
-  Serial.println("DIAGNOSA (Serial only): TLS? = tes jam + sertifikat + heap");
+  Serial.println("DIAGNOSA (Serial only): TLS? = tes jam + sertifikat + heap | BAT? = baterai + penguat");
   Serial.println("========================================");
 }
 
@@ -107,10 +107,6 @@ void handleCommand(char cmd) {
   }
   if (cmd == 'F') {
     musicRequestPost(MCMD_STOP, "", "");
-    return;
-  }
-  if (cmd == '$') {
-    sfxSelfTest();
     return;
   }
   if (cmd >= '1' && cmd <= '6') {

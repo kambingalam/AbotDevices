@@ -460,19 +460,16 @@ void handleQuizAnswer(char cmd) {
       quizWaitingAnswer = false;
       triggerCharacterReaction(CHARACTER_LAUGH);
       companionNextMenuDelayMs = CHARACTER_REACTION_LAUGH_MS + 350;
-      sfxPlay(SFX_QUIZ_OK);
       break;
     case 'K':
       quizWaitingAnswer = false;
       triggerCharacterReaction(CHARACTER_ANGRY);
       companionNextMenuDelayMs = CHARACTER_REACTION_ANGRY_MS + 350;
-      sfxPlay(SFX_QUIZ_BAD);
       break;
     case 'L':
       quizWaitingAnswer = false;
       triggerCharacterReaction(CHARACTER_CONFUSED);
       companionNextMenuDelayMs = CHARACTER_REACTION_CONFUSED_MS + 350;
-      sfxPlay(SFX_ERROR);
       break;
   }
 }
@@ -830,7 +827,6 @@ void updateHUDLatch() {
     hudLockedStep = nextImportant;
     hudShownAt = millis();
     hudActive = true;
-    sfxPlay(SFX_TURN);
     char buf[64];
     snprintf(buf, sizeof(buf), "{\"t\":\"hud\",\"i\":%d,\"m\":%.0f}",
              nextImportant, nextDist);
