@@ -1,17 +1,16 @@
 {
   "schema": 1,
   "device": "abot-esp32s3",
-  "version": "3.53.0",
+  "version": "3.53.1",
   "min_version": "3.51.0",
-  "url": "https://github.com/kambingalam/AbotDevices/releases/download/V3_53_0/ABOT_V3_53_0.ino.bin",
-  "size": 2441632,
-  "sha256": "c3b8c0120e7372d933343ffaba954ce3f7d62b0637d357eec3db2260216732b3",
+  "url": "https://github.com/kambingalam/AbotDevices/releases/download/V3_51_1/ABOT_V3_53_1.ino.bin",
+  "size": 2442768,
+  "sha256": "e517f4b27b9a85e92d3212d533027cf278dd5a07796fa4c00cec4758b4d31385",
   "min_battery": 30,
   "released": "2026-11-28",
   "notes": [
-    "Lagu berikutnya langsung diputar saat lagu habis (callback audioI2S 4.x)",
-    "Perintah suara lokal lebih akurat; cuaca kota lain dijawab AI",
-    "MQTT lebih stabil: antrean pesan, layar tidak membeku saat reconnect",
-    "WiFi reconnect berjeda dan cek memori lebih aman saat trip"
+    "OTA tidak lagi gagal di WiFi lambat (batas waktu dari jeda data)",
+    "Perlindungan bootloop OTA aktif sejak awal boot",
+    "Perintah status dibalas; data heartbeat psram/maxblk diperbaiki"
   ]
 }
