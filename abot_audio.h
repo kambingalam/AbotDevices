@@ -5,13 +5,19 @@ static void voiceTask(void* pv);
 // ===========================================================================
 //  AUDIO HARDWARE
 // ===========================================================================
+#if ABOT_HW_REV >= 2
+constexpr int MIC_SCK = 42;  // J3 pin 6
+constexpr int MIC_WS = 2;    // J3 pin 5
+constexpr int MIC_SD = 41;   // J3 pin 7
+#else
 constexpr int MIC_SCK = 5;
 constexpr int MIC_WS = 4;
 constexpr int MIC_SD = 6;
+#endif
 constexpr int SPK_BCLK = 15;
 constexpr int SPK_LRC = 16;
 constexpr int SPK_DIN = 17;
-// PCB Rev A: SD penguat MAX98357A ke GPIO18 bila JP1 dijembatani 2-3.
+// PCB Rev A/B: SD penguat MAX98357A ke GPIO18 bila JP1 dijembatani 2-3.
 // JP1 1-2 = SD ke 3V3 (penguat selalu aktif); GPIO18 tidak tersambung.
 constexpr int AMP_SD_PIN = 18;
 constexpr unsigned long AMP_IDLE_OFF_MS = 5000;  // penguat mati setelah 5 s tanpa audio

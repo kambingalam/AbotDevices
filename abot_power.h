@@ -1,7 +1,8 @@
 #pragma once
 // ===========================================================================
 //  SENSOR BATERAI (BAT_SENSE) - V3.53.2
-//  PCB ABOT Rev A: BAT_SENSE = GPIO1 (ADC1_CH0), pembagi R4/R5 100k/100k
+//  PCB ABOT Rev B: BAT_SENSE = GPIO7 (ADC1_CH6); Rev A: GPIO1 (ADC1_CH0).
+//  Pembagi R4/R5 100k/100k
 //  (V_SENSE = V_BAT / 2), filter C6 100 nF (tau 5 ms). Baterai LiPo 1 sel.
 //
 //  Tanpa PCB (prototipe tanpa pembagi), GPIO1 mengambang: pembacaan di luar
@@ -10,7 +11,11 @@
 //  aplikasi tidak terblokir. Field "bsrc" memberi tahu sumber nilainya.
 // ===========================================================================
 
-constexpr int BAT_SENSE_PIN = 1;
+#if ABOT_HW_REV >= 2
+constexpr int BAT_SENSE_PIN = 7;   // PCB Rev B: J1 pin 7, ADC1_CH6
+#else
+constexpr int BAT_SENSE_PIN = 1;   // PCB Rev A: J3 pin 4, ADC1_CH0
+#endif
 constexpr float BAT_DIVIDER_RATIO = 2.0f;      // (R4 + R5) / R5
 constexpr int BAT_VALID_MIN_MV = 2800;         // di bawah ini: sensor tidak terpasang
 constexpr int BAT_VALID_MAX_MV = 4500;         // di atas ini: bukan LiPo 1 sel

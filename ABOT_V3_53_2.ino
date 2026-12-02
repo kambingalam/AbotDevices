@@ -1,6 +1,6 @@
 /*
   ============================================================================
-   OJOL ASSISTEN (ABOT) V3.53.2 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
+   OJOL ASSISTEN (ABOT) V3.54.0 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
   ============================================================================
    Fungsi    : Display navigasi + AI companion + voice chat + Music Player
    Target    : ESP32-S3 + OLED SSD1306 128x64 (I2C)
@@ -13,6 +13,14 @@
                CFG?  |  CFG CLEAR
    Library   : U8g2, FluxGarage RoboEyes, ArduinoJson (v7), PubSubClient,
                ESP32-audioI2S
+
+   V3.54.0 PERUBAHAN (peta pin PCB Rev B, dasar 3.53.2):
+     • Saklar ABOT_HW_REV di abot_config.h: 2 = PCB Rev B (default),
+       1 = PCB Rev A / breadboard lama.
+     • Rev B: mic WS/SCK/SD = GPIO2/42/41, OLED SDA/SCL = GPIO38/39,
+       tombol TALK/ACT = GPIO47/21 (semua sisi J3), baterai = GPIO7 (J1).
+       Amp tetap GPIO15/16/17, AMP_SD GPIO18.
+     • Boot log baris [HW] menampilkan revisi dan pin yang dipakai.
 
    V3.53.2 PERUBAHAN (integrasi PCB Rev A, dasar 3.53.1):
      • Baterai dibaca dari BAT_SENSE GPIO1 (pembagi 100k/100k, LiPo 1 sel):

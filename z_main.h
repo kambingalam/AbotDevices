@@ -45,6 +45,9 @@ void setup() {
   // ikut terhitung oleh safeguard bootloop.
   bootResetReason = resetReasonName(esp_reset_reason());
   Serial.printf("[BOOT] reset reason: %s\n", bootResetReason);
+  Serial.printf("[HW] Rev %s | mic ws=%d sck=%d sd=%d | oled sda=%d scl=%d | btn talk=%d act=%d | bat=%d\n",
+                ABOT_HW_REV >= 2 ? "B" : "A", MIC_WS, MIC_SCK, MIC_SD, OLED_SDA, OLED_SCL,
+                BUTTON_TALK, BUTTON_ACTION, BAT_SENSE_PIN);
 
   otaPrefs.begin("ota", false);
   pendingOtaVerification = otaPrefs.getBool("pending", false);

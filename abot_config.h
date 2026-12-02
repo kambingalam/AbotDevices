@@ -3,7 +3,19 @@
 // ---------------------------------------------------------------------------
 // Build flags
 // ---------------------------------------------------------------------------
-#define FW_VERSION "3.53.2"
+#define FW_VERSION "3.54.0"
+
+// ---------------------------------------------------------------------------
+// Peta pin hardware (V3.54.0)
+//   2 = PCB ABOT Rev B: J1 & J3 penuh; mic, OLED, tombol di GPIO sisi J3,
+//       baterai di GPIO7 (sisi J1). Default.
+//   1 = PCB Rev A / prototipe breadboard lama: mic 4/5/6, OLED 8/9,
+//       tombol 10/11, baterai GPIO1.
+// Ubah lewat baris di bawah atau flag build -DABOT_HW_REV=1.
+// ---------------------------------------------------------------------------
+#ifndef ABOT_HW_REV
+#define ABOT_HW_REV 2
+#endif
 
 #define OTA_SIMULATION_MODE 0
 
@@ -118,11 +130,21 @@ private:
 // ===========================================================================
 constexpr int SCREEN_WIDTH = 128;
 constexpr int SCREEN_HEIGHT = 64;
+#if ABOT_HW_REV >= 2
+constexpr int OLED_SDA = 38;   // J3 pin 10
+constexpr int OLED_SCL = 39;   // J3 pin 9
+#else
 constexpr int OLED_SDA = 8;
 constexpr int OLED_SCL = 9;
+#endif
 constexpr uint32_t OLED_I2C_CLOCK_HZ = 400000;
+#if ABOT_HW_REV >= 2
+constexpr int BUTTON_TALK = 47;    // J3 pin 17
+constexpr int BUTTON_ACTION = 21;  // J3 pin 18
+#else
 constexpr int BUTTON_TALK = 10;
 constexpr int BUTTON_ACTION = 11;
+#endif
 constexpr unsigned long BUTTON_DEBOUNCE_MS = 35;
 constexpr unsigned long BUTTON_HOLD_MS = 450;
 
