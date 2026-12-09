@@ -1,11 +1,12 @@
 # ABOT Firmware (ESP32-S3)
 
 Firmware untuk perangkat ABOT: wajah OLED, suara, navigasi, musik, dan OTA.
-Target board: **ESP32-S3 N8R8** (8 MB flash, OPI PSRAM), Arduino-ESP32 core **3.3.12**.
+Target board: **ESP32-S3 N16R8** (16 MB flash, 8 MB OPI PSRAM), Arduino-ESP32 core **3.3.12**.
+Modul N8R8 (8 MB flash) tetap bisa dipakai dengan `partitions_8MB.csv` (lihat Build).
 
 ## Struktur
 
-Satu sketch utama `ABOT_V3_51_8.ino` (186 baris) yang hanya berisi `#include` dan
+Satu sketch utama `ABOT_V3_53_2.ino` yang hanya berisi `#include` dan
 `setup()`/`loop()`. Semua logika ada di modul `.h`:
 
 | File | Isi |
@@ -34,11 +35,27 @@ preprocessor di awal dan hasilnya `stray '##' in program`. Modul baru harus `.h`
 
 ## Build
 
-1. Buka `ABOT_V3_51_8.ino` di Arduino IDE 2.x, board package esp32 3.3.12.
-2. Pastikan `partitions.csv` ada di folder sketch. Skema default tanpa slot OTA
-   akan membuat `Update.begin()` gagal.
-3. Library: U8g2, PubSubClient, ArduinoJson, FluxGarage_RoboEyes, ESP32-audioI2S.
-4. `Verify`, lalu `Upload` (USB) atau `Sketch > Export Compiled Binary` untuk rilis.
+1. Buka `ABOT_V3_53_2.ino` di Arduino IDE 2.x, board package esp32 3.3.12.
+2. Pengaturan **Tools** untuk modul ESP32-S3 **N16R8**:
+
+   | Opsi | Nilai |
+   |------|-------|
+   | Board | ESP32S3 Dev Module |
+   | Flash Size | 16MB (128Mb) |
+   | Flash Mode | QIO 80MHz |
+   | PSRAM | OPI PSRAM |
+   | Partition Scheme | Custom (memakai `partitions.csv` di folder sketch) |
+   | USB CDC On Boot | Enabled bila upload lewat port USB, Disabled bila lewat port COM |
+   | Upload Speed | 921600 |
+
+3. `partitions.csv` (16 MB) wajib ada di folder sketch: dua slot OTA masing-masing 6 MB.
+   Skema default tanpa slot OTA akan membuat `Update.begin()` gagal.
+   Untuk modul **N8R8**: ganti isi `partitions.csv` dengan `partitions_8MB.csv` dan pilih Flash Size 8MB.
+4. Tabel partisi hanya berubah lewat upload USB, tidak lewat OTA. Perangkat yang pindah dari
+   tabel 8 MB ke 16 MB harus di-upload sekali lewat kabel (NVS ikut terhapus bila memakai
+   *Erase All Flash*; isi ulang kredensial dengan perintah `SET`).
+5. Library: U8g2, PubSubClient, ArduinoJson, FluxGarage_RoboEyes, ESP32-audioI2S.
+6. `Verify`, lalu `Upload` (USB) atau `Sketch > Export Compiled Binary` untuk rilis.
 
 ## Kredensial
 

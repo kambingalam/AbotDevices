@@ -1,5 +1,28 @@
 #pragma once
 
+#include <mbedtls/platform.h>
+
+// V3.54.0: pustaka mbedtls bawaan Arduino-ESP32 dikompilasi dengan
+// CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC, sehingga setiap koneksi TLS (MQTT, STT,
+// LLM, TTS, OTA) memakai RAM internal yang hanya ~80 KB setelah boot. Setelah
+// MQTT TLS terbuka dan STT selesai, koneksi LLM gagal dengan
+// "SSL - Memory allocation failed". Alokasi mbedtls dipindah ke PSRAM 8 MB
+// (sama seperti opsi resmi CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC); bila PSRAM penuh
+// atau tidak ada, kembali ke RAM internal.
+static void* abotTlsCalloc(size_t count, size_t size) {
+  void* ptr = heap_caps_calloc(count, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (ptr == nullptr) {
+    ptr = heap_caps_calloc(count, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  }
+  return ptr;
+}
+
+static void abotTlsFree(void* ptr) {
+  heap_caps_free(ptr);
+}
+
+static bool tlsUsesPsram = false;
+
 // ESP32-audioI2S 4.x: event (info, eof, vu, ...) lewat satu std::function.
 // Dipanggil dari dalam audioI2S.loop() di voiceTask.
 static void audioInstallCallbacks() {
@@ -23,6 +46,10 @@ static void audioInstallCallbacks() {
 }
 
 void setup() {
+  // Harus paling awal: sebelum ada koneksi TLS yang dibuat.
+  if (psramFound()) {
+    tlsUsesPsram = mbedtls_platform_set_calloc_free(abotTlsCalloc, abotTlsFree) == 0;
+  }
   stateMutex = xSemaphoreCreateRecursiveMutex();
   mqttMutex = xSemaphoreCreateMutex();
 
@@ -39,6 +66,7 @@ void setup() {
   Serial.println("       OJOL ASSISTEN (ABOT) V" FW_VERSION);
   Serial.println("  VOICE AI: STT Groq + LLM Groq + TTS Google");
   Serial.println("========================================");
+  Serial.printf("[TLS] Memori TLS: %s\n", tlsUsesPsram ? "PSRAM (RAM internal lebih lega)" : "RAM internal");
 
   // --- CEK APAKAH INI BOOT PERTAMA SETELAH OTA ---
   // V3.53.1: dijalankan paling awal supaya crash di init OLED/audio/WiFi

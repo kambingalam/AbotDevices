@@ -217,37 +217,55 @@ static int groqPost(const String& model, bool jsonMode, JsonDocument& doc, Strin
   String payload;
   serializeJson(doc, payload);
 
-  WiFiClientSecure client;
-  client.setCACert(ROOT_CA_BUNDLE);
-  HTTPClient http;
-  http.setTimeout(CHAT_TIMEOUT_MS);
-  if (!http.begin(client, GROQ_CHAT_URL)) {
-    lastLlmHttp = -1;
-    return -1;
-  }
-
-  String auth = "Bearer ";
-  auth += cfgGroqKey;
-  http.addHeader("Authorization", auth);
-  http.addHeader("Content-Type", "application/json");
-
-  Serial.printf("[LLM] Request model='%s' (len %d) json=%d\n",
-                model.c_str(), (int)model.length(), jsonMode ? 1 : 0);
-  const unsigned long t0 = millis();
-  int code = http.POST(payload);
-  lastLlmHttp = code;
-  Serial.printf("[LLM] HTTP %d in %lu ms\n", code, millis() - t0);
-
+  // V3.54.0: koneksi TLS ke Groq kadang gagal tepat setelah STT (HTTP -1 dalam
+  // ~100 ms) karena RAM internal sedang terpakai. Coba sekali lagi setelah jeda
+  // singkat, dan catat penyebab TLS serta sisa heap supaya mudah didiagnosis.
+  const int maxAttempts = 2;
+  int code = -1;
   out = "";
-  if (code == 200) {
-    JsonDocument resp;
-    if (!deserializeJson(resp, http.getString())) {
-      out = String((const char*)(resp["choices"][0]["message"]["content"] | ""));
+  for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+    WiFiClientSecure client;
+    client.setCACert(ROOT_CA_BUNDLE);
+    HTTPClient http;
+    http.setTimeout(CHAT_TIMEOUT_MS);
+    if (!http.begin(client, GROQ_CHAT_URL)) {
+      code = -1;
+    } else {
+      String auth = "Bearer ";
+      auth += cfgGroqKey;
+      http.addHeader("Authorization", auth);
+      http.addHeader("Content-Type", "application/json");
+
+      Serial.printf("[LLM] Request model='%s' (len %d) json=%d percobaan %d/%d\n",
+                    model.c_str(), (int)model.length(), jsonMode ? 1 : 0, attempt, maxAttempts);
+      const unsigned long t0 = millis();
+      code = http.POST(payload);
+      Serial.printf("[LLM] HTTP %d in %lu ms\n", code, millis() - t0);
+
+      if (code == 200) {
+        JsonDocument resp;
+        if (!deserializeJson(resp, http.getString())) {
+          out = String((const char*)(resp["choices"][0]["message"]["content"] | ""));
+        }
+      } else if (code > 0) {
+        Serial.printf("[LLM] body: %s\n", http.getString().c_str());
+      }
+      http.end();
     }
-  } else if (code > 0) {
-    Serial.printf("[LLM] body: %s\n", http.getString().c_str());
+    lastLlmHttp = code;
+    if (code > 0) break;
+
+    char tlsErr[100] = "";
+    client.lastError(tlsErr, sizeof(tlsErr));
+    Serial.printf("[LLM] koneksi gagal (%d) TLS: %s | wifi=%s heap=%u blok=%u\n", code,
+                  tlsErr[0] ? tlsErr : "-", WiFi.status() == WL_CONNECTED ? "ok" : "putus",
+                  (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                  (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+    if (attempt < maxAttempts && WiFi.status() == WL_CONNECTED) {
+      client.stop();
+      delay(800);
+    }
   }
-  http.end();
   return code;
 }
 
@@ -355,8 +373,10 @@ static bool groqAsk(const String& userText, const String& extra, VoiceAct& act) 
 }
 
 static String llmErrorText() {
-  if (WiFi.status() != WL_CONNECTED || lastLlmHttp < 0)
+  if (WiFi.status() != WL_CONNECTED)
     return "Koneksi internet lagi putus, coba lagi nanti ya.";
+  if (lastLlmHttp < 0)
+    return "Server AI-nya belum bisa dihubungi, coba tanya lagi sebentar ya.";
   if (lastLlmHttp == 0) return "Koneksi ke server lagi lambat, coba ulangi ya.";
   if (lastLlmHttp == 429) return "Aku lagi kebanyakan mikir, tunggu sebentar ya.";
   if (lastLlmHttp == 401) return "Kunci API-nya bermasalah, tolong dicek.";

@@ -3,7 +3,7 @@
    OJOL ASSISTEN (ABOT) V3.54.0 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
   ============================================================================
    Fungsi    : Display navigasi + AI companion + voice chat + Music Player
-   Target    : ESP32-S3 + OLED SSD1306 128x64 (I2C)
+   Target    : ESP32-S3 N16R8 (16 MB flash, OPI PSRAM) + OLED SSD1306 128x64 (I2C)
    Display   : U8g2 full buffer (HW I2C) + FluxGarage RoboEyes
    Link      : JSON lines via Serial / MQTT (dari HP driver)
    Audio     : Mic INMP441 (i2s_std, port 0) + Speaker MAX98357A (audioI2S, port 1)
@@ -21,6 +21,14 @@
        tombol TALK/ACT = GPIO47/21 (semua sisi J3), baterai = GPIO7 (J1).
        Amp tetap GPIO15/16/17, AMP_SD GPIO18.
      • Boot log baris [HW] menampilkan revisi dan pin yang dipakai.
+     • Modul ESP32-S3 N16R8 (16 MB flash): partitions.csv baru dengan dua slot
+       OTA 6 MB; tabel 8 MB lama disimpan di partitions_8MB.csv. Pin sama.
+     • LLM Groq: bila koneksi gagal (HTTP negatif) dicoba ulang sekali setelah
+       800 ms; log menampilkan error TLS + sisa heap. Pesan suara membedakan
+       WiFi putus dan server AI tidak bisa dihubungi.
+     • Memori mbedtls (TLS) dialokasikan di PSRAM lewat
+       mbedtls_platform_set_calloc_free(): LLM sebelumnya gagal
+       "SSL - Memory allocation failed" setelah STT karena RAM internal habis.
 
    V3.53.2 PERUBAHAN (integrasi PCB Rev A, dasar 3.53.1):
      • Baterai dibaca dari BAT_SENSE GPIO1 (pembagi 100k/100k, LiPo 1 sel):
