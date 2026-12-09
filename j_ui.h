@@ -119,9 +119,19 @@ void updateDisplay() {
   renderEyes();
 }
 
+// V3.55.0: 16 ms (~60 fps) selama layar berubah; setelah 1 s tanpa perubahan
+// turun ke 40 ms (25 fps) untuk menghemat CPU dan baterai. Begitu ada satu frame
+// yang berubah, kembali ke 60 fps pada frame berikutnya.
+constexpr TickType_t DISPLAY_PERIOD_ACTIVE = pdMS_TO_TICKS(16);
+constexpr TickType_t DISPLAY_PERIOD_IDLE = pdMS_TO_TICKS(40);
+constexpr unsigned long DISPLAY_IDLE_AFTER_MS = 1000;
+
 void displayRenderTask(void* pvParameters) {
-  const TickType_t period = pdMS_TO_TICKS(16);
+  gfxPerf.windowStartMs = millis();
   for (;;) {
+    const TickType_t period = (millis() - gfxPerf.lastChangeMs > DISPLAY_IDLE_AFTER_MS)
+                                ? DISPLAY_PERIOD_IDLE
+                                : DISPLAY_PERIOD_ACTIVE;
     const TickType_t frameStart = xTaskGetTickCount();
     {
       StateLock lock;

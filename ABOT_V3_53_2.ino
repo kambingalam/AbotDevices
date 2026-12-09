@@ -1,6 +1,6 @@
 /*
   ============================================================================
-   OJOL ASSISTEN (ABOT) V3.54.0 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
+   OJOL ASSISTEN (ABOT) V3.55.1 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
   ============================================================================
    Fungsi    : Display navigasi + AI companion + voice chat + Music Player
    Target    : ESP32-S3 N16R8 (16 MB flash, OPI PSRAM) + OLED SSD1306 128x64 (I2C)
@@ -13,6 +13,35 @@
                CFG?  |  CFG CLEAR
    Library   : U8g2, FluxGarage RoboEyes, ArduinoJson (v7), PubSubClient,
                ESP32-audioI2S
+
+   V3.55.1 PERUBAHAN (tampilan & musik suara, dasar 3.55.0):
+     • Layar JAM baru: angka blok 7-segmen (HH 26x60 px di kiri, MM & SS di
+       kanan, titik dua berkedip) + kolom hari/tanggal/bulan, WIB, suhu.
+     • Layar CUACA baru: ikon prosedural beranimasi menurut weather_code
+       Open-Meteo (matahari berputar, bulan + bintang malam, awan bergeser,
+       kabut, gerimis, hujan, salju, badai + kilat), suhu angka blok + derajat C,
+       tertinggi/terendah, kondisi di baris bawah; layar memuat & offline baru.
+     • Minta lagu lewat suara: LLM memperbaiki ejaan artis/judul hasil STT dan
+       selalu mengisi query + genre cadangan. Bila lagu tidak ada di katalog,
+       ABOT bilang terus terang lalu memutar genre serupa.
+
+   V3.55.0 PERUBAHAN (Tahap 1 performa, dasar 3.54.0):
+     • OLED: hanya tile 8x8 yang berubah yang dikirim lewat I2C (u8g2
+       updateDisplayArea); frame identik tidak dikirim. Penyegaran penuh tiap 10 s.
+     • DisplayTask adaptif: 60 fps saat layar berubah, 25 fps setelah 1 s diam.
+     • Semua JsonDocument memakai alokator PSRAM (ABOT_JSON_ALLOC); malloc >= 2 KB
+       diarahkan ke PSRAM (heap_caps_malloc_extmem_enable).
+     • Perintah Serial PERF? (fps, tile terkirim, waktu flush, RAM) dan
+       OLEDHZ?/OLEDHZ=<Hz> (uji kecepatan I2C, tersimpan di NVS, 0 = bawaan).
+       Ringkasan [PERF] juga ikut log [HEAP] berkala.
+     • Pencarian musik berperingkat: Audius + Jamendo dikumpulkan, diberi skor
+       kecocokan kata judul/artis + popularitas, kandidat yang tidak relevan
+       dibuang. Jamendo tidak lagi groupby=artist_id saat mencari judul/artis.
+     • Musik dari HP: perintah "play" menerima title/artist/dur/live (radio);
+       perintah baru {"t":"music_ctl","cmd":"pause|resume|toggle|stop"}.
+       ABOT melapor {"t":"music","ev":"playing|paused|ended|failed|stopped"} agar
+       aplikasi mengatur antrean. Radio (live) tidak di-resolve dan disambung
+       ulang otomatis bila stream terputus.
 
    V3.54.0 PERUBAHAN (peta pin PCB Rev B, dasar 3.53.2):
      • Saklar ABOT_HW_REV di abot_config.h: 2 = PCB Rev B (default),

@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 // Build flags
 // ---------------------------------------------------------------------------
-#define FW_VERSION "3.54.0"
+#define FW_VERSION "3.55.1"
 
 // ---------------------------------------------------------------------------
 // Peta pin hardware (V3.54.0)
@@ -137,7 +137,10 @@ constexpr int OLED_SCL = 39;   // J3 pin 9
 constexpr int OLED_SDA = 8;
 constexpr int OLED_SCL = 9;
 #endif
-constexpr uint32_t OLED_I2C_CLOCK_HZ = 400000;
+constexpr uint32_t OLED_I2C_CLOCK_HZ = 400000;      // bawaan; bisa diubah lewat Serial OLEDHZ=
+constexpr uint32_t OLED_I2C_CLOCK_MIN_HZ = 100000;
+constexpr uint32_t OLED_I2C_CLOCK_MAX_HZ = 1000000;
+uint32_t oledClockHz = OLED_I2C_CLOCK_HZ;   // nilai aktif (NVS disp/oledhz)
 #if ABOT_HW_REV >= 2
 constexpr int BUTTON_TALK = 47;    // J3 pin 17
 constexpr int BUTTON_ACTION = 21;  // J3 pin 18
@@ -154,3 +157,26 @@ constexpr uint8_t COLOR_WHITE = 1;
 U8G2_SSD1306_128X64_NONAME_F_HW_I2C u8g2(
   U8G2_R0, U8X8_PIN_NONE, OLED_SCL, OLED_SDA);
 
+
+
+// ===========================================================================
+//  V3.55.0: dokumen JSON di PSRAM
+//  JsonDocument bawaan memakai RAM internal (~80 KB tersisa setelah WiFi/TLS).
+//  Semua dokumen besar (prompt LLM, respons Groq/Jamendo, pesan MQTT) memakai
+//  alokator ini: PSRAM dulu, RAM internal hanya bila PSRAM penuh/tidak ada.
+// ===========================================================================
+struct PsramJsonAllocator : ArduinoJson::Allocator {
+  void* allocate(size_t size) override {
+    void* ptr = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return ptr ? ptr : heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  }
+  void deallocate(void* ptr) override {
+    heap_caps_free(ptr);
+  }
+  void* reallocate(void* ptr, size_t newSize) override {
+    void* moved = heap_caps_realloc(ptr, newSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    return moved ? moved : heap_caps_realloc(ptr, newSize, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  }
+};
+static PsramJsonAllocator psramJsonAllocator;
+#define ABOT_JSON_ALLOC (&psramJsonAllocator)

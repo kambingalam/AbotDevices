@@ -535,6 +535,37 @@ void linkDispatchLine(const String& line) {
     tlsSelfTest();
     return;
   }
+  if (line == "PERF?" && !dispatchFromMqtt) {
+    StateLock lock;
+    gfxPrintPerf("PERF");
+    return;
+  }
+  if (line.startsWith("OLEDHZ") && !dispatchFromMqtt) {
+    // OLEDHZ? = tampilkan, OLEDHZ=800000 = coba + simpan, OLEDHZ=0 = kembali ke bawaan.
+    if (line == "OLEDHZ?") {
+      Serial.printf("[OLED] I2C aktif %u Hz (bawaan %u)\n", (unsigned)oledClockHz, (unsigned)OLED_I2C_CLOCK_HZ);
+      return;
+    }
+    const int eq = line.indexOf('=');
+    long hz = eq > 0 ? line.substring(eq + 1).toInt() : -1;
+    if (hz == 0) hz = OLED_I2C_CLOCK_HZ;
+    if (hz < (long)OLED_I2C_CLOCK_MIN_HZ || hz > (long)OLED_I2C_CLOCK_MAX_HZ) {
+      Serial.println("[OLED] Format: OLEDHZ=100000..1000000 (0 = bawaan), atau OLEDHZ?");
+      return;
+    }
+    {
+      StateLock lock;
+      oledClockHz = (uint32_t)hz;
+      u8g2.setBusClock(oledClockHz);
+      gfxInvalidate();
+    }
+    Preferences dispPrefs;
+    dispPrefs.begin("disp", false);
+    dispPrefs.putUInt("oledhz", oledClockHz);
+    dispPrefs.end();
+    Serial.printf("[OLED] I2C %u Hz disimpan. Bila layar rusak/bergaris: OLEDHZ=0\n", (unsigned)oledClockHz);
+    return;
+  }
   if (line == "BAT?" && !dispatchFromMqtt) {
     batterySample();
     batteryPrintDiag();
@@ -554,7 +585,7 @@ void linkDispatchLine(const String& line) {
     return;
   }
 
-  JsonDocument doc;
+  JsonDocument doc(ABOT_JSON_ALLOC);
   DeserializationError err = deserializeJson(doc, line);
   if (err) {
     Serial.print("[LINK] JSON error: ");
@@ -613,12 +644,34 @@ void linkDispatchLine(const String& line) {
   else if (strcmp(t, "ping") == 0) onLinkPing();
   else if (strcmp(t, "status") == 0) linkSendStatusNow();
   else if (strcmp(t, "play") == 0) {
+    // V3.55.0: aplikasi HP boleh menyertakan title, artist, dur (detik), live (1 = radio).
     const String url = String((const char*)(doc["url"] | ""));
-    if (url.length() < 10) {
+    if (url.length() < 10 || !(url.startsWith("http://") || url.startsWith("https://"))) {
       linkSend("{\"t\":\"nack\",\"why\":\"bad_url\"}");
     } else {
-      musicRequestUrl(url);
+      String title = String((const char*)(doc["title"] | ""));
+      String artist = String((const char*)(doc["artist"] | ""));
+      if (title.length() > 60) title = title.substring(0, 60);
+      if (artist.length() > 40) artist = artist.substring(0, 40);
+      const int dur = doc["dur"] | 0;
+      const bool live = (doc["live"] | 0) != 0;
+      musicRequestUrl(url, title, artist, dur > 0 ? dur : 0, live);
       linkSend("{\"t\":\"ack\",\"for\":\"play\"}");
+    }
+  }
+  else if (strcmp(t, "music_ctl") == 0) {
+    // V3.55.0: {"t":"music_ctl","cmd":"pause|resume|toggle|stop"}
+    const char* cmd = doc["cmd"] | "";
+    uint8_t mc = MCMD_NONE;
+    if (strcmp(cmd, "pause") == 0) mc = MCMD_PAUSE;
+    else if (strcmp(cmd, "resume") == 0) mc = MCMD_RESUME;
+    else if (strcmp(cmd, "toggle") == 0) mc = MCMD_TOGGLE;
+    else if (strcmp(cmd, "stop") == 0) mc = MCMD_STOP;
+    if (mc == MCMD_NONE) {
+      linkSend("{\"t\":\"nack\",\"why\":\"bad_cmd\"}");
+    } else {
+      musicRequestPost(mc, "", "");
+      linkSend(String("{\"t\":\"ack\",\"for\":\"music_ctl\",\"cmd\":\"") + cmd + "\"}");
     }
   }
   else if (strcmp(t, "music_stop") == 0) {

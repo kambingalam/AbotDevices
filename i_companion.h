@@ -526,7 +526,7 @@ void networkTask(void* parameter) {
         authorization += cfgGroqKey;
         http.addHeader("Authorization", authorization);
 
-        JsonDocument requestDoc;
+        JsonDocument requestDoc(ABOT_JSON_ALLOC);
         const bool gptOss = activeChatModel.startsWith("openai/gpt-oss");
         requestDoc["model"] = activeChatModel;
         requestDoc["temperature"] = (job == NET_COMPANION) ? 0.8 : 0.3;
@@ -549,9 +549,9 @@ void networkTask(void* parameter) {
         httpCode = http.POST(payload);
         if (httpCode == 200) {
           String raw = http.getString();
-          JsonDocument filter;
+          JsonDocument filter(ABOT_JSON_ALLOC);
           filter["choices"][0]["message"]["content"] = true;
-          JsonDocument responseDoc;
+          JsonDocument responseDoc(ABOT_JSON_ALLOC);
           DeserializationError error =
             deserializeJson(responseDoc, raw, DeserializationOption::Filter(filter));
           if (!error) {
@@ -587,7 +587,7 @@ void processNetworkDone() {
   if (completedJob == NET_WEATHER) {
     weatherFetching = false;
     if (!success || httpCode != 200) return;
-    JsonDocument doc;
+    JsonDocument doc(ABOT_JSON_ALLOC);
     if (deserializeJson(doc, response)) return;
     JsonObject current = doc["current"];
     JsonObject daily = doc["daily"];
@@ -610,7 +610,7 @@ void processNetworkDone() {
       osrmFailCount++;
       return;
     }
-    JsonDocument doc;
+    JsonDocument doc(ABOT_JSON_ALLOC);
     if (deserializeJson(doc, response)) {
       osrmFailCount++;
       return;

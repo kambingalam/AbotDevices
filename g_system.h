@@ -134,6 +134,10 @@ void checkHeapHealth() {
   const uint32_t largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
   Serial.printf("[HEAP] internal free=%u blok_terbesar=%u min=%u\n",
                 (unsigned)freeHeap, (unsigned)largest, (unsigned)ESP.getMinFreeHeap());
+  {
+    StateLock lock;   // gfxPerf ditulis DisplayTask
+    gfxPrintPerf("PERF");
+  }
 
   // V3.53.0: fragmentasi juga dihitung (TLS butuh blok utuh, bukan total).
   const bool critical = freeHeap < HEAP_CRITICAL_BYTES || largest < HEAP_LARGEST_BLOCK_MIN;
@@ -307,23 +311,104 @@ void renderTripIntroduction() {
 // ===========================================================================
 //  CLOCK, WEATHER, INFO
 // ===========================================================================
+// ---------------------------------------------------------------------------
+//  V3.55.0: angka blok 7-segmen (gaya jam OLED besar)
+//  Bit segmen: a=0x01 b=0x02 c=0x04 d=0x08 e=0x10 f=0x20 g=0x40
+// ---------------------------------------------------------------------------
+static const uint8_t SEG_DIGIT_MASK[12] = {
+  0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F,
+  0x40,  // 10 = tanda minus / strip
+  0x00   // 11 = kosong
+};
+constexpr uint8_t SEG_MINUS = 10;
+constexpr uint8_t SEG_BLANK = 11;
+
+void drawSegDigit(int x, int y, int w, int h, int t, uint8_t digit) {
+  if (digit > SEG_BLANK) digit = SEG_BLANK;
+  uint8_t mask = SEG_DIGIT_MASK[digit];
+  int midY = y + (h - t) / 2;
+  int upperH = midY - y + t;
+  int lowerH = y + h - midY;
+  if (mask & 0x01) gfxFillRect(x, y, w, t);
+  if (mask & 0x02) gfxFillRect(x + w - t, y, t, upperH);
+  if (mask & 0x04) gfxFillRect(x + w - t, midY, t, lowerH);
+  if (mask & 0x08) gfxFillRect(x, y + h - t, w, t);
+  if (mask & 0x10) gfxFillRect(x, midY, t, lowerH);
+  if (mask & 0x20) gfxFillRect(x, y, t, upperH);
+  if (mask & 0x40) gfxFillRect(x, midY, w, t);
+}
+
+// Dua digit lebar tetap (jam tidak "melompat"). value < 0 -> "--".
+void drawSegPair(int x, int y, int w, int h, int t, int gap, int value) {
+  if (value < 0) {
+    drawSegDigit(x, y, w, h, t, SEG_MINUS);
+    drawSegDigit(x + w + gap, y, w, h, t, SEG_MINUS);
+    return;
+  }
+  drawSegDigit(x, y, w, h, t, (uint8_t)((value / 10) % 10));
+  drawSegDigit(x + w + gap, y, w, h, t, (uint8_t)(value % 10));
+}
+
+// Angka proporsional ('1' hanya selebar batangnya). Mengembalikan x akhir.
+int drawSegNumber(int x, int y, int w, int h, int t, int gap, const char* text) {
+  for (const char* p = text; *p; p++) {
+    if (*p == '-') {
+      drawSegDigit(x, y, w, h, t, SEG_MINUS);
+      x += w + gap;
+    } else if (*p == '1') {
+      drawSegDigit(x - (w - t), y, w, h, t, 1);
+      x += t + gap;
+    } else if (*p >= '0' && *p <= '9') {
+      drawSegDigit(x, y, w, h, t, (uint8_t)(*p - '0'));
+      x += w + gap;
+    }
+  }
+  return x;
+}
+
+static const char* const HARI_PENDEK[7] = {
+  "MIN", "SEN", "SEL", "RAB", "KAM", "JUM", "SAB"
+};
+static const char* const BULAN_PENDEK[12] = {
+  "JAN", "FEB", "MAR", "APR", "MEI", "JUN",
+  "JUL", "AGU", "SEP", "OKT", "NOV", "DES"
+};
+
+// Tata letak 128x64: HH raksasa kiri | titik dua berkedip | MM atas, SS bawah
+// | kolom kecil kanan: hari, tanggal, bulan, WIB, suhu sekarang.
 void renderClockScreen(const String& header) {
+  (void)header;
   beginFrame();
-  drawCenteredText(header, 3, 1);
-  gfxLine(12, 14, 115, 14);
   struct tm ti;
-  if (getLocalTimeSafe(&ti)) {
-    char clockText[10];
-    char dateText[28];
-    snprintf(clockText, sizeof(clockText), "%02d:%02d:%02d",
-             ti.tm_hour, ti.tm_min, ti.tm_sec);
-    snprintf(dateText, sizeof(dateText), "%s, %d %s",
-             HARI_NAMA[ti.tm_wday], ti.tm_mday, BULAN_NAMA[ti.tm_mon]);
-    drawCenteredText(String(clockText), 24, 2);
-    drawCenteredText(String(dateText), 49, 1);
+  bool synced = getLocalTimeSafe(&ti);
+  if (synced) {
+    drawSegPair(0, 2, 26, 60, 7, 4, ti.tm_hour);
+    drawSegPair(65, 2, 17, 28, 5, 3, ti.tm_min);
+    drawSegPair(65, 34, 17, 28, 5, 3, ti.tm_sec);
+    if ((ti.tm_sec & 1) == 0) {
+      gfxFillRect(58, 20, 4, 4);
+      gfxFillRect(58, 40, 4, 4);
+    }
+    char dayText[4];
+    snprintf(dayText, sizeof(dayText), "%02d", ti.tm_mday);
+    gfxText(108, 2, HARI_PENDEK[ti.tm_wday % 7]);
+    gfxText(108, 13, dayText);
+    gfxText(108, 24, BULAN_PENDEK[ti.tm_mon % 12]);
   } else {
-    drawCenteredText("--:--:--", 24, 2);
-    drawCenteredText("WAKTU BELUM SIAP", 49, 1);
+    drawSegPair(0, 2, 26, 60, 7, 4, -1);
+    drawSegPair(65, 2, 17, 28, 5, 3, -1);
+    drawSegPair(65, 34, 17, 28, 5, 3, -1);
+    gfxText(108, 2, "NTP");
+    if ((millis() / 400) % 2 == 0) gfxText(108, 13, "...");
+  }
+  gfxLine(107, 35, 126, 35);
+  gfxText(108, 39, "WIB");
+  if (weatherData.valid) {
+    int temp = (int)lroundf(weatherData.temperature);
+    temp = constrain(temp, -9, 99);
+    gfxText(108, 51, String(temp) + "C");
+  } else {
+    gfxText(108, 51, "--C");
   }
   presentFrame();
 }
@@ -351,30 +436,219 @@ void ensureWeatherData() {
   }
 }
 
+// ---------------------------------------------------------------------------
+//  V3.55.0: ikon cuaca prosedural beranimasi (area ikon kiri 0..53 x 0..52)
+// ---------------------------------------------------------------------------
+enum WeatherIconKind : uint8_t {
+  WX_CLEAR, WX_PARTLY, WX_CLOUDY, WX_FOG, WX_DRIZZLE, WX_RAIN, WX_SNOW, WX_STORM
+};
+
+WeatherIconKind weatherIconKind(int code) {
+  if (code == 0) return WX_CLEAR;
+  if (code == 1 || code == 2) return WX_PARTLY;
+  if (code == 3) return WX_CLOUDY;
+  if (code == 45 || code == 48) return WX_FOG;
+  if (code >= 51 && code <= 57) return WX_DRIZZLE;
+  if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return WX_RAIN;
+  if ((code >= 71 && code <= 77) || code == 85 || code == 86) return WX_SNOW;
+  if (code >= 95 && code <= 99) return WX_STORM;
+  return WX_CLOUDY;
+}
+
+// Awan dari 3 lingkaran + alas membulat. scalePct 100 = besar, 65 = kecil.
+// grow > 0 memperbesar bentuk (dipakai untuk "pinggiran" hitam).
+void drawWeatherCloud(int cx, int cy, int scalePct, uint8_t color, int grow) {
+  static const int8_t puffs[3][3] = { { -9, 1, 7 }, { 1, -4, 9 }, { 10, 2, 6 } };
+  for (int i = 0; i < 3; i++) {
+    int px = cx + (puffs[i][0] * scalePct) / 100;
+    int py = cy + (puffs[i][1] * scalePct) / 100;
+    int pr = (puffs[i][2] * scalePct) / 100 + grow;
+    if (pr > 0) gfxFillCircle(px, py, pr, color);
+  }
+  int halfW = (16 * scalePct) / 100;
+  int baseY = cy + scalePct / 100;
+  int baseH = (8 * scalePct) / 100;
+  gfxFillRoundRect(cx - halfW - grow, baseY - grow, 2 * halfW + 2 * grow,
+                   baseH + 2 * grow, (4 * scalePct) / 100 + grow, color);
+}
+
+// Awan putih dengan pinggiran hitam 2 px agar terpisah dari matahari/awan lain.
+void drawWeatherCloudBordered(int cx, int cy, int scalePct) {
+  drawWeatherCloud(cx, cy, scalePct, COLOR_BLACK, 2);
+  drawWeatherCloud(cx, cy, scalePct, COLOR_WHITE, 0);
+}
+
+void drawWeatherSun(int cx, int cy, int r, unsigned long now) {
+  gfxFillCircle(cx, cy, r);
+  float base = (float)(now % 8000UL) / 8000.0f * TWO_PI;
+  float breathe = sinf(now / 300.0f) * 1.2f;
+  for (int i = 0; i < 8; i++) {
+    float a = base + i * (PI / 4.0f);
+    float r1 = r + 3;
+    float r2 = r + 5 + ((i % 2 == 0) ? 2 : 0) + breathe;
+    float ca = cosf(a);
+    float sa = sinf(a);
+    gfxLine(cx + (int)lroundf(ca * r1), cy + (int)lroundf(sa * r1),
+            cx + (int)lroundf(ca * r2), cy + (int)lroundf(sa * r2));
+  }
+}
+
+void drawWeatherMoon(int cx, int cy, int r, unsigned long now) {
+  static const uint8_t stars[4][2] = { { 6, 8 }, { 44, 6 }, { 40, 40 }, { 8, 38 } };
+  gfxFillCircle(cx, cy, r);
+  gfxFillCircle(cx + r / 2 + 1, cy - r / 3, r - 1, COLOR_BLACK);
+  for (int i = 0; i < 4; i++) {
+    int sx = stars[i][0];
+    int sy = stars[i][1];
+    gfxPixel(sx, sy);
+    if ((now / 400 + i) % 3 == 0) {
+      gfxLine(sx - 2, sy, sx + 2, sy);
+      gfxLine(sx, sy - 2, sx, sy + 2);
+    }
+  }
+}
+
+void drawWeatherDrops(int cx, int cy, int count, unsigned long speedMs,
+                      int length, unsigned long now) {
+  int spacing = 24 / max(count - 1, 1);
+  for (int i = 0; i < count; i++) {
+    int phase = (int)((now / speedMs + i * 5) % 14);
+    int x = cx - 12 + i * spacing - phase / 4;
+    int y = cy + 11 + phase;
+    if (y + length <= 51) gfxLine(x, y, x - 1, y + length);
+  }
+}
+
+void drawWeatherSnow(int cx, int cy, unsigned long now) {
+  for (int i = 0; i < 5; i++) {
+    int phase = (int)((now / 90 + i * 4) % 16);
+    int x = cx - 12 + i * 6 + (int)lroundf(sinf(now / 250.0f + i) * 1.5f);
+    int y = cy + 11 + phase;
+    if (y < 50) gfxFillCircle(x, y, 1);
+  }
+}
+
+void drawWeatherFog(int cy, unsigned long now) {
+  for (int j = 0; j < 3; j++) {
+    int y = cy + 13 + j * 5;
+    int offset = (int)((now / 80 + j * 5) % 12);
+    if (j % 2) offset = 11 - offset;
+    for (int k = -1; k < 5; k++) {
+      int xs = 4 + k * 12 + offset;
+      int a = max(xs, 4);
+      int b = min(xs + 7, 48);
+      if (b > a) gfxLine(a, y, b, y);
+    }
+  }
+}
+
+void drawWeatherBolt(int cx, int cy) {
+  gfxFillTriangle(cx + 3, cy + 8, cx - 5, cy + 21, cx + 1, cy + 20);
+  gfxFillTriangle(cx - 1, cy + 17, cx + 5, cy + 17, cx - 4, cy + 31);
+}
+
+void drawWeatherIcon(int code, unsigned long now, bool isDay) {
+  const int cx = 26;
+  const int cy = 26;
+  int drift = (int)lroundf(sinf(now / 900.0f) * 2.5f);
+  switch (weatherIconKind(code)) {
+    case WX_CLEAR:
+      if (isDay) drawWeatherSun(cx, cy - 2, 10, now);
+      else drawWeatherMoon(cx, cy - 2, 12, now);
+      break;
+    case WX_PARTLY:
+      if (isDay) drawWeatherSun(cx + 9, cy - 11, 7, now);
+      else drawWeatherMoon(cx + 9, cy - 11, 8, now);
+      drawWeatherCloudBordered(cx - 3 + drift, cy + 5, 100);
+      break;
+    case WX_CLOUDY:
+      drawWeatherCloudBordered(cx + 9 - drift, cy - 9, 65);
+      drawWeatherCloudBordered(cx - 3 + drift, cy + 4, 100);
+      break;
+    case WX_FOG:
+      drawWeatherCloudBordered(cx + drift, cy - 8, 100);
+      drawWeatherFog(cy - 8, now);
+      break;
+    case WX_DRIZZLE:
+      drawWeatherCloudBordered(cx + drift / 2, cy - 8, 100);
+      drawWeatherDrops(cx, cy - 8, 3, 70, 2, now);
+      break;
+    case WX_RAIN:
+      drawWeatherCloudBordered(cx + drift / 2, cy - 8, 100);
+      drawWeatherDrops(cx, cy - 8, 5, 40, 3, now);
+      break;
+    case WX_SNOW:
+      drawWeatherCloudBordered(cx + drift / 2, cy - 8, 100);
+      drawWeatherSnow(cx, cy - 8, now);
+      break;
+    case WX_STORM: {
+      drawWeatherCloudBordered(cx + drift / 2, cy - 8, 100);
+      drawWeatherDrops(cx, cy - 8, 5, 40, 3, now);
+      unsigned long flash = now % 1800UL;
+      if (flash < 120 || (flash > 220 && flash < 320)) drawWeatherBolt(cx, cy - 8);
+      break;
+    }
+  }
+}
+
+// Tata letak 128x64: ikon animasi kiri | kota, suhu blok + derajat C,
+// tertinggi/terendah | kondisi di baris bawah selebar layar.
 void renderWeatherScreen(const String& header) {
+  (void)header;
   const WeatherData& w = weatherViewCustom ? cityWeather : weatherData;
-  String title = weatherViewCustom ? weatherViewLabel : (header + " " + String(HOME_CITY));
+  String title = weatherViewCustom ? weatherViewLabel : String(HOME_CITY);
   title = stripNonAscii(title);
   title.toUpperCase();
-  if (title.length() > 20) title = title.substring(0, 20);
+  if (title.length() > 12) title = title.substring(0, 12);
+  unsigned long now = millis();
+
   beginFrame();
-  drawCenteredText(title, 1, 1);
-  gfxLine(10, 12, 117, 12);
-  if (!w.valid) {
-    if (weatherFetching) drawCenteredText("MEMUAT CUACA...", 30, 1);
-    else {
-      drawCenteredText("CUACA OFFLINE", 23, 1);
-      drawCenteredText("DATA BELUM TERSEDIA", 38, 1);
-      drawCenteredText("COBA LAGI NANTI", 53, 1);
+  gfxText(56 + (72 - gfxTextWidth(title)) / 2, 0, title);
+
+  int tempEndX;
+  String bottom;
+  if (w.valid) {
+    struct tm ti;
+    bool isDay = true;
+    if (getLocalTimeSafe(&ti)) isDay = (ti.tm_hour >= 6 && ti.tm_hour < 18);
+    drawWeatherIcon(w.weatherCode, now, isDay);
+
+    int temp = constrain((int)lroundf(w.temperature), -9, 99);
+    char tempText[5];
+    snprintf(tempText, sizeof(tempText), "%d", temp);
+    tempEndX = drawSegNumber(60, 12, 16, 28, 4, 3, tempText);
+
+    gfxFillTriangle(60, 50, 66, 50, 63, 45);
+    gfxText(68, 43, String((int)lroundf(w.tempMax)));
+    gfxFillTriangle(90, 45, 96, 45, 93, 50);
+    gfxText(98, 43, String((int)lroundf(w.tempMin)));
+    bottom = w.condition;
+  } else {
+    if (weatherFetching) {
+      int active = (int)((now / 100) % 8);
+      for (int i = 0; i < 8; i++) {
+        float a = i * (PI / 4.0f);
+        int dx = (int)lroundf(cosf(a) * 12);
+        int dy = (int)lroundf(sinf(a) * 12);
+        gfxFillCircle(26 + dx, 24 + dy, i == active ? 3 : 1);
+      }
+      bottom = "MEMUAT CUACA...";
+    } else {
+      drawWeatherCloud(26, 22, 100, COLOR_WHITE, 0);
+      drawWeatherCloud(26, 22, 100, COLOR_BLACK, -2);
+      gfxLine(12, 38, 40, 10);
+      gfxLine(13, 38, 41, 10);
+      bottom = "CUACA OFFLINE";
     }
-    presentFrame();
-    return;
+    tempEndX = drawSegNumber(60, 12, 16, 28, 4, 3, "--");
   }
-  String temp = String(w.temperature, 1) + " C";
-  String range = "H:" + String(w.tempMax, 0) + "  L:" + String(w.tempMin, 0);
-  drawCenteredText(temp, 18, 2);
-  drawCenteredText(w.condition, 42, 1);
-  drawCenteredText(range, 56, 1);
+  gfxCircle(tempEndX + 2, 15, 2);
+  gfxText(tempEndX + 6, 12, "C", 2);
+
+  bottom = stripNonAscii(bottom);
+  bottom.toUpperCase();
+  if (bottom.length() > 21) bottom = bottom.substring(0, 21);
+  drawCenteredText(bottom, 54, 1);
   presentFrame();
 }
 

@@ -50,9 +50,9 @@ static void groqEnsureModel(bool force = false) {
     return;
   }
 
-  JsonDocument filter;
+  JsonDocument filter(ABOT_JSON_ALLOC);
   filter["data"][0]["id"] = true;
-  JsonDocument doc;
+  JsonDocument doc(ABOT_JSON_ALLOC);
   DeserializationError err =
     deserializeJson(doc, http.getString(), DeserializationOption::Filter(filter));
   http.end();
@@ -179,13 +179,17 @@ static String buildSystemPrompt(const String& extra) {
        "volume: none, up, down, mute, unmute.\n"
        "verdict: hanya saat ada kuis aktif dan pengguna menjawabnya: correct, wrong, atau unknown. Selain itu kosongkan.\n"
        "music: hanya saat show=music: play, pause, resume, next, atau stop. Kalau pengguna minta putar lagu, isi play.\n"
-       "query: judul lagu atau nama artis kalau pengguna menyebutnya, selain itu kosongkan.\n"
-       "genre: tag musik Jamendo huruf kecil bahasa Inggris (pop, rock, lofi, chillout, lounge, jazz, "
-       "electronic, hiphop, classical, acoustic, ambient, relaxation, folk, reggae, blues, metal) "
-       "kalau pengguna minta suasana atau genre, selain itu kosongkan. Katalog musik ini hanya berisi musik "
-       "bebas lisensi, bukan lagu artis populer seperti di Spotify. Jika pengguna meminta lagu artis populer, "
-       "KOSONGKAN field query, isi genre dengan genre terdekat, dan jelaskan di say bahwa lagu tersebut tidak ada "
-       "tapi kamu menawarkan lagu dengan genre serupa.\n"
+       "query: nama artis lalu judul lagu kalau pengguna menyebutnya, dengan EJAAN YANG BENAR. "
+       "Teks pengguna berasal dari pengenal suara yang sering salah dengar, jadi perbaiki nama artis/judul "
+       "(contoh: 'avengers 7 fold dear god' -> 'Avenged Sevenfold Dear God', 'kolplay' -> 'Coldplay'). "
+       "Kalau pengguna tidak menyebut lagu/artis, kosongkan.\n"
+       "genre: tag musik huruf kecil bahasa Inggris (pop, rock, lofi, chillout, lounge, jazz, "
+       "electronic, hiphop, classical, acoustic, ambient, relaxation, folk, reggae, blues, metal). "
+       "Isi kalau pengguna minta suasana/genre. Kalau pengguna minta lagu tertentu, isi juga genre terdekat "
+       "lagu itu sebagai cadangan. Katalog berisi musik bebas lisensi (Audius/Jamendo), jadi lagu artis "
+       "populer belum tentu ada; perangkat yang akan mencari dan memberi tahu hasilnya. Karena itu di say "
+       "JANGAN bilang lagunya tidak ada; cukup bilang kamu mencarikannya, misal 'Oke, aku carikan Dear God "
+       "dari Avenged Sevenfold ya.'\n"
        "more: true kalau kamu sedang menceritakan cerita panjang dan masih ada bagian berikutnya, selain itu false.\n"
        "Cerita: kalau pengguna tidak menyebut panjang, ceritakan utuh dalam satu balasan (more=false). "
        "Kalau pengguna minta cerita panjang atau menyebut durasi, ceritakan bertahap: tiap balasan satu "
@@ -243,7 +247,7 @@ static int groqPost(const String& model, bool jsonMode, JsonDocument& doc, Strin
       Serial.printf("[LLM] HTTP %d in %lu ms\n", code, millis() - t0);
 
       if (code == 200) {
-        JsonDocument resp;
+        JsonDocument resp(ABOT_JSON_ALLOC);
         if (!deserializeJson(resp, http.getString())) {
           out = String((const char*)(resp["choices"][0]["message"]["content"] | ""));
         }
@@ -282,7 +286,7 @@ static void cleanSpeech(String& s) {
 }
 
 static bool groqAsk(const String& userText, const String& extra, VoiceAct& act) {
-  JsonDocument doc;
+  JsonDocument doc(ABOT_JSON_ALLOC);
   doc["temperature"] = 0.7;
   JsonArray msgs = doc["messages"].to<JsonArray>();
 
@@ -331,7 +335,7 @@ static bool groqAsk(const String& userText, const String& extra, VoiceAct& act) 
   int a = content.indexOf('{');
   int b = content.lastIndexOf('}');
   if (a >= 0 && b > a) {
-    JsonDocument j;
+    JsonDocument j(ABOT_JSON_ALLOC);
     if (!deserializeJson(j, content.substring(a, b + 1))) {
       act.say = String((const char*)(j["say"] | ""));
       act.show = lc(String((const char*)(j["show"] | "none")));
@@ -429,7 +433,7 @@ static bool fetchCityWeather(const String& city, String& outName, String& outSum
       http.end();
       return false;
     }
-    JsonDocument doc;
+    JsonDocument doc(ABOT_JSON_ALLOC);
     DeserializationError err = deserializeJson(doc, http.getString());
     http.end();
     if (err || doc["results"][0].isNull()) return false;
@@ -453,7 +457,7 @@ static bool fetchCityWeather(const String& city, String& outName, String& outSum
       http.end();
       return false;
     }
-    JsonDocument doc;
+    JsonDocument doc(ABOT_JSON_ALLOC);
     DeserializationError err = deserializeJson(doc, http.getString());
     http.end();
     if (err) return false;

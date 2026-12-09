@@ -18,6 +18,7 @@ void printHelp() {
   Serial.println("  SET groq=gsk_xxx | SET auth=tokenRahasia | SET topic=abot/acak123456");
   Serial.println("  CFG?  |  CFG CLEAR");
   Serial.println("DIAGNOSA (Serial only): TLS? = tes jam + sertifikat + heap | BAT? = baterai + penguat");
+  Serial.println("PERFORMA (Serial only): PERF? = fps + RAM | OLEDHZ? / OLEDHZ=800000 = kecepatan I2C OLED");
   Serial.println("========================================");
 }
 

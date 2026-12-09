@@ -49,6 +49,9 @@ void setup() {
   // Harus paling awal: sebelum ada koneksi TLS yang dibuat.
   if (psramFound()) {
     tlsUsesPsram = mbedtls_platform_set_calloc_free(abotTlsCalloc, abotTlsFree) == 0;
+    // V3.55.0: malloc >= 2 KB (String body HTTP, prompt, buffer pustaka) ke PSRAM;
+    // sebelumnya ambang bawaan 4 KB. RAM internal disisakan untuk WiFi, task, DMA.
+    heap_caps_malloc_extmem_enable(2048);
   }
   stateMutex = xSemaphoreCreateRecursiveMutex();
   mqttMutex = xSemaphoreCreateMutex();
@@ -145,7 +148,15 @@ void setup() {
   batteryBegin();
 
   oledProbeAddress();
-  u8g2.setBusClock(OLED_I2C_CLOCK_HZ);
+  {
+    Preferences dispPrefs;
+    dispPrefs.begin("disp", true);
+    const uint32_t saved = dispPrefs.getUInt("oledhz", OLED_I2C_CLOCK_HZ);
+    dispPrefs.end();
+    if (saved >= OLED_I2C_CLOCK_MIN_HZ && saved <= OLED_I2C_CLOCK_MAX_HZ) oledClockHz = saved;
+  }
+  u8g2.setBusClock(oledClockHz);
+  Serial.printf("[OLED] I2C %u kHz, kirim hanya tile yang berubah\n", (unsigned)(oledClockHz / 1000));
   if (!u8g2.begin()) {
     Serial.println("[OLED] FAILED");
     while (true) delay(1000);
@@ -231,7 +242,7 @@ void setup() {
 
   xTaskCreatePinnedToCore(displayRenderTask, "DisplayTask", 8192, NULL, 2,
                           &displayTaskHandle, 1);
-  Serial.println("[DISPLAY] Display task started on core 1 (~60 FPS)");
+  Serial.println("[DISPLAY] Display task core 1: 60 fps saat bergerak, 25 fps saat diam (PERF? untuk statistik)");
 
   bootTimeMs = millis();  // patokan verifikasi OTA (30 s berjalan normal)
 

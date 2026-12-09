@@ -3,11 +3,105 @@
 // ===========================================================================
 //  LAYER GRAFIS
 // ===========================================================================
+// V3.55.0 (Tahap 1 performa): hanya tile 8x8 yang berubah yang dikirim lewat
+// I2C. Frame yang sama persis tidak dikirim sama sekali. Setiap 10 s layar
+// dikirim penuh sekali agar piksel yang rusak karena gangguan I2C pulih sendiri.
+static uint8_t gfxShadow[SCREEN_WIDTH * SCREEN_HEIGHT / 8];
+static bool gfxShadowValid = false;
+static unsigned long gfxLastFullRefresh = 0;
+constexpr unsigned long GFX_FULL_REFRESH_MS = 10000;
+
+struct GfxPerf {
+  uint32_t frames = 0;    // frame yang selesai digambar
+  uint32_t sent = 0;      // frame yang mengirim data ke OLED
+  uint32_t skipped = 0;   // frame identik, tidak dikirim
+  uint32_t tiles = 0;     // jumlah tile 8x8 yang dikirim
+  uint32_t flushUsMax = 0;
+  uint64_t flushUsSum = 0;
+  unsigned long lastChangeMs = 0;
+  unsigned long windowStartMs = 0;
+};
+static GfxPerf gfxPerf;
+
+void gfxInvalidate() {
+  gfxShadowValid = false;
+}
+
+void gfxFlush() {
+  uint8_t* buf = u8g2.getBufferPtr();
+  const uint8_t tilesX = u8g2.getBufferTileWidth();
+  const uint8_t tilesY = u8g2.getBufferTileHeight();
+  const unsigned long startUs = micros();
+  gfxPerf.frames++;
+
+  if (!gfxShadowValid || millis() - gfxLastFullRefresh >= GFX_FULL_REFRESH_MS) {
+    u8g2.sendBuffer();
+    memcpy(gfxShadow, buf, sizeof(gfxShadow));
+    gfxShadowValid = true;
+    gfxLastFullRefresh = millis();
+    gfxPerf.sent++;
+    gfxPerf.tiles += (uint32_t)tilesX * tilesY;
+    gfxPerf.lastChangeMs = millis();
+  } else {
+    bool changed = false;
+    for (uint8_t ty = 0; ty < tilesY; ty++) {
+      const size_t rowOffset = (size_t)ty * tilesX * 8;
+      int first = -1;
+      int last = -1;
+      for (uint8_t tx = 0; tx < tilesX; tx++) {
+        const size_t offset = rowOffset + (size_t)tx * 8;
+        if (memcmp(buf + offset, gfxShadow + offset, 8) != 0) {
+          if (first < 0) first = tx;
+          last = tx;
+        }
+      }
+      if (first < 0) continue;
+      const uint8_t width = (uint8_t)(last - first + 1);
+      u8g2.updateDisplayArea((uint8_t)first, ty, width, 1);
+      memcpy(gfxShadow + rowOffset + first * 8, buf + rowOffset + first * 8, (size_t)width * 8);
+      gfxPerf.tiles += width;
+      changed = true;
+    }
+    if (changed) {
+      gfxPerf.sent++;
+      gfxPerf.lastChangeMs = millis();
+    } else {
+      gfxPerf.skipped++;
+    }
+  }
+
+  const uint32_t elapsedUs = (uint32_t)(micros() - startUs);
+  gfxPerf.flushUsSum += elapsedUs;
+  if (elapsedUs > gfxPerf.flushUsMax) gfxPerf.flushUsMax = elapsedUs;
+}
+
+// Ringkasan sejak panggilan sebelumnya, lalu hitungan diulang dari nol.
+void gfxPrintPerf(const char* tag) {
+  const unsigned long now = millis();
+  const float seconds = gfxPerf.windowStartMs ? (now - gfxPerf.windowStartMs) / 1000.0f : 0.0f;
+  const float fps = seconds > 0 ? gfxPerf.frames / seconds : 0.0f;
+  const float sentFps = seconds > 0 ? gfxPerf.sent / seconds : 0.0f;
+  const uint32_t avgTiles = gfxPerf.sent ? gfxPerf.tiles / gfxPerf.sent : 0;
+  const uint32_t avgUs = gfxPerf.frames ? (uint32_t)(gfxPerf.flushUsSum / gfxPerf.frames) : 0;
+  Serial.printf("[%s] render %.1f fps | kirim %.1f fps (%u identik dilewati) | tile/kirim %u dari 128 | "
+                "flush rata %u us maks %u us | I2C %u kHz\n",
+                tag, fps, sentFps, (unsigned)gfxPerf.skipped, (unsigned)avgTiles,
+                (unsigned)avgUs, (unsigned)gfxPerf.flushUsMax, (unsigned)(oledClockHz / 1000));
+  Serial.printf("[%s] RAM internal %u (blok %u, min %u) | PSRAM bebas %u\n", tag,
+                (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                (unsigned)ESP.getMinFreeHeap(), (unsigned)ESP.getFreePsram());
+  const unsigned long lastChange = gfxPerf.lastChangeMs;
+  gfxPerf = GfxPerf();
+  gfxPerf.windowStartMs = now;
+  gfxPerf.lastChangeMs = lastChange;
+}
+
 void beginFrame() {
   u8g2.clearBuffer();
 }
 void presentFrame() {
-  u8g2.sendBuffer();
+  gfxFlush();
 }
 
 void gfxSelectFont(uint8_t size) {
@@ -190,7 +284,7 @@ public:
       drawSleepScene();
     } else if (overlayListening) drawListeningOverlay();
     else if (overlayThinking) drawThinkingOverlay();
-    gfx_->sendBuffer();
+    gfxFlush();
   }
 
 private:

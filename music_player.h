@@ -59,6 +59,7 @@ struct MusicTrack {
   String artist;
   String url;
   int    duration = 0;
+  bool   live = false;   // radio internet: tidak ada akhir lagu, tidak di-resolve
 };
 
 static MusicTrack musicList[MUSIC_MAX_TRACKS];
@@ -74,6 +75,14 @@ static volatile uint8_t musicReqCmd = MCMD_NONE;
 static String           musicReqQuery = "";
 static String           musicReqGenre = "";
 static String           musicReqUrl   = "";
+// V3.55.0: metadata lagu yang dipilih di aplikasi HP (perintah MQTT "play").
+static String           musicReqTitle  = "";
+static String           musicReqArtist = "";
+static int              musicReqDur    = 0;
+static bool             musicReqLive   = false;
+// true = lagu dipilih dari HP; HP yang mengatur antrean, ABOT melapor lewat
+// {"t":"music","ev":...} dan tidak mengulang lagu sendiri.
+static bool             musicAppQueue  = false;
 
 static char musicTitleBuf[48]  = "";
 static char musicArtistBuf[32] = "";
@@ -168,20 +177,117 @@ static String musicResolveUrl(const String& url) {
 }
 
 // ---------------------------------------------------------------------------
-//  Sumber cadangan: Jamendo
+//  V3.55.0: pencarian lagu berperingkat
+//  Hasil Audius DAN Jamendo dikumpulkan ke satu daftar kandidat, diberi skor
+//  kecocokan kata (judul/artis) + popularitas, lalu diurutkan. Kandidat yang
+//  kurang dari separuh kata kuncinya cocok dibuang supaya tidak "asal putar".
+// ---------------------------------------------------------------------------
+struct MusicCandidate {
+  String title;
+  String artist;
+  String url;
+  int duration = 0;
+  float popularity = 0;   // 0..3
+  float score = 0;
+};
+constexpr int MUSIC_MAX_CANDIDATES = 32;
+static MusicCandidate musicCand[MUSIC_MAX_CANDIDATES];
+static int musicCandCount = 0;
+
+static String musicNorm(const String& s) {
+  String out;
+  out.reserve(s.length());
+  bool lastSpace = true;
+  for (size_t i = 0; i < s.length(); i++) {
+    const char c = (char)tolower((unsigned char)s[i]);
+    if (isalnum((unsigned char)c)) {
+      out += c;
+      lastSpace = false;
+    } else if (!lastSpace) {
+      out += ' ';
+      lastSpace = true;
+    }
+  }
+  out.trim();
+  return out;
+}
+
+static bool musicStopword(const String& w) {
+  static const char* words[] = { "lagu", "musik", "music", "putar", "putarkan", "puterin", "dong",
+                                 "ya", "yang", "dari", "by", "feat", "ft", "the", "dan", "sama",
+                                 "nya", "mau", "coba", "tolong", "song", "official", "audio" };
+  for (const char* sw : words) {
+    if (w == sw) return true;
+  }
+  return false;
+}
+
+static int musicTokens(const String& normQuery, String* out, int maxTokens) {
+  int n = 0;
+  int from = 0;
+  while (from < (int)normQuery.length() && n < maxTokens) {
+    int sp = normQuery.indexOf(' ', from);
+    if (sp < 0) sp = normQuery.length();
+    const String w = normQuery.substring(from, sp);
+    if (w.length() >= 2 && !musicStopword(w)) out[n++] = w;
+    from = sp + 1;
+  }
+  return n;
+}
+
+// Skor < 0 = tidak relevan.
+static float musicScore(const String& normQuery, const String* tokens, int tokenCount,
+                        const MusicCandidate& c) {
+  const String title = " " + musicNorm(c.title) + " ";
+  const String artist = " " + musicNorm(c.artist) + " ";
+  int hits = 0;
+  float score = 0;
+  for (int i = 0; i < tokenCount; i++) {
+    const String w = " " + tokens[i] + " ";
+    const bool inTitle = title.indexOf(w) >= 0;
+    const bool inArtist = artist.indexOf(w) >= 0;
+    if (inTitle || inArtist) hits++;
+    if (inTitle) score += 3;
+    if (inArtist) score += 3;
+  }
+  if (tokenCount > 0 && hits * 2 < tokenCount) return -1;
+  if (normQuery.length() > 3 && title.indexOf(" " + normQuery + " ") >= 0) score += 6;
+  if (tokenCount > 0 && hits == tokenCount) score += 4;
+  return score + c.popularity;
+}
+
+static void musicAddCandidate(const String& title, const String& artist, const String& url,
+                              int duration, float popularity) {
+  if (musicCandCount >= MUSIC_MAX_CANDIDATES || url.length() == 0) return;
+  const String key = musicNorm(title) + "|" + musicNorm(artist);
+  for (int i = 0; i < musicCandCount; i++) {
+    if (musicNorm(musicCand[i].title) + "|" + musicNorm(musicCand[i].artist) == key) return;  // duplikat
+  }
+  MusicCandidate& c = musicCand[musicCandCount++];
+  c.title = title;
+  c.artist = artist;
+  c.url = url;
+  c.duration = duration;
+  c.popularity = popularity;
+  c.score = 0;
+}
+
+// ---------------------------------------------------------------------------
+//  Jamendo (musik bebas lisensi)
 // ---------------------------------------------------------------------------
 static int musicFetchJamendo(const String& query, const String& genre) {
   if (strlen(JAMENDO_CLIENT_ID_STR) == 0) return -2;
 
   String url = "https://api.jamendo.com/v3.0/tracks/?client_id=" JAMENDO_CLIENT_ID_STR
-               "&format=json&limit=10&audioformat=mp31&groupby=artist_id";
+               "&format=json&audioformat=mp31";
   if (query.length() > 0) {
-    url += "&order=relevance&search=" + musicUrlEnc(query);
+    // Tanpa groupby: pencarian artis harus boleh mengembalikan banyak lagu artis itu.
+    url += "&limit=15&order=relevance&search=" + musicUrlEnc(query);
   } else if (genre.length() > 0) {
-    url += "&order=popularity_week&tags=" + musicUrlEnc(genre) +
+    url += "&limit=10&groupby=artist_id&order=popularity_week&tags=" + musicUrlEnc(genre) +
            "&offset=" + String((int)random(0, 25));
   } else {
-    url += "&order=popularity_week&offset=" + String((int)random(0, 100));
+    url += "&limit=10&groupby=artist_id&order=popularity_week&offset=" + String((int)random(0, 100));
   }
 
   Serial.printf("[MUSIC] Jamendo query='%s' genre='%s'\n", query.c_str(), genre.c_str());
@@ -198,13 +304,13 @@ static int musicFetchJamendo(const String& query, const String& genre) {
   const String payload = http.getString();
   http.end();
 
-  JsonDocument filter;
+  JsonDocument filter(ABOT_JSON_ALLOC);
   filter["results"][0]["name"]        = true;
   filter["results"][0]["artist_name"] = true;
   filter["results"][0]["duration"]    = true;
   filter["results"][0]["audio"]       = true;
 
-  JsonDocument doc;
+  JsonDocument doc(ABOT_JSON_ALLOC);
   const DeserializationError err =
       deserializeJson(doc, payload, DeserializationOption::Filter(filter));
   if (err) {
@@ -212,23 +318,26 @@ static int musicFetchJamendo(const String& query, const String& genre) {
     return -1;
   }
 
-  musicCount = 0;
-  for (JsonObject t : doc["results"].as<JsonArray>()) {
+  int added = 0;
+  int rank = 0;
+  JsonArray results = doc["results"].as<JsonArray>();
+  const int total = results.size() > 0 ? results.size() : 1;
+  for (JsonObject t : results) {
     const char* audio = t["audio"] | "";
+    rank++;
     if (strlen(audio) == 0) continue;
-    MusicTrack& m = musicList[musicCount];
-    m.title    = String((const char*)(t["name"] | ""));
-    m.artist   = String((const char*)(t["artist_name"] | ""));
-    m.url      = String(audio);
-    m.duration = t["duration"] | 0;
-    if (++musicCount >= MUSIC_MAX_TRACKS) break;
+    // Urutan relevansi Jamendo dipakai sebagai "popularitas" 0..1,5.
+    const float pop = 1.5f * (float)(total - rank + 1) / (float)total;
+    musicAddCandidate(String((const char*)(t["name"] | "")), String((const char*)(t["artist_name"] | "")),
+                      String(audio), t["duration"] | 0, pop);
+    added++;
   }
-  Serial.printf("[MUSIC] Jamendo: %d lagu\n", musicCount);
-  return musicCount;
+  Serial.printf("[MUSIC] Jamendo: %d lagu\n", added);
+  return added;
 }
 
 // ---------------------------------------------------------------------------
-//  Sumber utama: Audius
+//  Audius
 // ---------------------------------------------------------------------------
 static String musicAudiusGenre(const String& tag) {
   if (tag == "pop")        return "Pop";
@@ -251,7 +360,7 @@ static String musicAudiusGenre(const String& tag) {
 static int musicFetchAudius(const String& query, const String& genre) {
   String url;
   if (query.length() > 0) {
-    url = String(AUDIUS_API "/v1/tracks/search?limit=10&app_name=" AUDIUS_APP_NAME "&query=") +
+    url = String(AUDIUS_API "/v1/tracks/search?limit=20&app_name=" AUDIUS_APP_NAME "&query=") +
           musicUrlEnc(query);
   } else {
     url = String(AUDIUS_API "/v1/tracks/trending?limit=10&time=week&app_name=" AUDIUS_APP_NAME);
@@ -273,14 +382,15 @@ static int musicFetchAudius(const String& query, const String& genre) {
   const String payload = http.getString();
   http.end();
 
-  JsonDocument filter;
+  JsonDocument filter(ABOT_JSON_ALLOC);
   filter["data"][0]["id"]            = true;
   filter["data"][0]["title"]         = true;
   filter["data"][0]["duration"]      = true;
   filter["data"][0]["is_streamable"] = true;
+  filter["data"][0]["play_count"]    = true;
   filter["data"][0]["user"]["name"]  = true;
 
-  JsonDocument doc;
+  JsonDocument doc(ABOT_JSON_ALLOC);
   const DeserializationError err =
       deserializeJson(doc, payload, DeserializationOption::Filter(filter));
   if (err) {
@@ -288,29 +398,101 @@ static int musicFetchAudius(const String& query, const String& genre) {
     return -1;
   }
 
-  musicCount = 0;
+  int added = 0;
   for (JsonObject t : doc["data"].as<JsonArray>()) {
     const char* id = t["id"] | "";
     if (strlen(id) == 0) continue;
     if (!(t["is_streamable"] | true)) continue;
-    MusicTrack& m = musicList[musicCount];
-    m.title    = String((const char*)(t["title"] | ""));
-    m.artist   = String((const char*)(t["user"]["name"] | ""));
-    m.url      = String(AUDIUS_API "/v1/tracks/") + id + "/stream?app_name=" AUDIUS_APP_NAME;
-    m.duration = t["duration"] | 0;
-    if (++musicCount >= MUSIC_MAX_TRACKS) break;
+    const float plays = (float)(t["play_count"] | 0);
+    float pop = log10f(plays + 1.0f) / 2.0f;   // 100 putar = 1, 1 juta putar = 3
+    if (pop > 3.0f) pop = 3.0f;
+    musicAddCandidate(String((const char*)(t["title"] | "")), String((const char*)(t["user"]["name"] | "")),
+                      String(AUDIUS_API "/v1/tracks/") + id + "/stream?app_name=" AUDIUS_APP_NAME,
+                      t["duration"] | 0, pop);
+    added++;
   }
-  Serial.printf("[MUSIC] Audius: %d lagu\n", musicCount);
+  Serial.printf("[MUSIC] Audius: %d lagu\n", added);
+  return added;
+}
+
+// Salin kandidat terbaik ke musicList (maks. MUSIC_MAX_TRACKS).
+static int musicTakeCandidates(bool ranked, const String& query) {
+  int order[MUSIC_MAX_CANDIDATES];
+  int n = 0;
+  if (ranked) {
+    const String normQuery = musicNorm(query);
+    String tokens[8];
+    const int tokenCount = musicTokens(normQuery, tokens, 8);
+    for (int i = 0; i < musicCandCount; i++) {
+      musicCand[i].score = musicScore(normQuery, tokens, tokenCount, musicCand[i]);
+      if (musicCand[i].score >= 0) order[n++] = i;
+    }
+    for (int i = 1; i < n; i++) {   // insertion sort, skor tertinggi dulu
+      const int key = order[i];
+      int j = i - 1;
+      while (j >= 0 && musicCand[order[j]].score < musicCand[key].score) {
+        order[j + 1] = order[j];
+        j--;
+      }
+      order[j + 1] = key;
+    }
+    Serial.printf("[MUSIC] '%s': %d dari %d kandidat cocok\n", query.c_str(), n, musicCandCount);
+    for (int i = 0; i < n && i < 3; i++) {
+      const MusicCandidate& c = musicCand[order[i]];
+      Serial.printf("[MUSIC]   #%d %.1f  %s - %s\n", i + 1, c.score, c.artist.c_str(), c.title.c_str());
+    }
+  } else {
+    for (int i = 0; i < musicCandCount; i++) order[n++] = i;
+  }
+
+  musicCount = 0;
+  for (int i = 0; i < n && musicCount < MUSIC_MAX_TRACKS; i++) {
+    const MusicCandidate& c = musicCand[order[i]];
+    MusicTrack& m = musicList[musicCount++];
+    m.title = c.title;
+    m.artist = c.artist;
+    m.url = c.url;
+    m.duration = c.duration;
+  }
   return musicCount;
 }
 
 static int musicFetchPlaylist(const String& query, const String& genre) {
-  const int n = musicFetchAudius(query, genre);
-  if (n > 0) return n;
-  if (musicAbortFlag) return n;
-  if (strlen(JAMENDO_CLIENT_ID_STR) == 0) return n;
-  Serial.println("[MUSIC] Audius kosong/gagal, coba Jamendo");
-  return musicFetchJamendo(query, genre);
+  musicCandCount = 0;
+  if (query.length() > 0) {
+    // Pencarian spesifik: kumpulkan dari kedua katalog lalu urutkan.
+    musicFetchAudius(query, "");
+    if (!musicAbortFlag && strlen(JAMENDO_CLIENT_ID_STR) > 0) musicFetchJamendo(query, "");
+    if (musicAbortFlag) return 0;
+    return musicTakeCandidates(true, query);
+  }
+
+  // Genre / acak: trending Audius, cadangan Jamendo.
+  const int n = musicFetchAudius("", genre);
+  if (n <= 0 && !musicAbortFlag && strlen(JAMENDO_CLIENT_ID_STR) > 0) {
+    Serial.println("[MUSIC] Audius kosong/gagal, coba Jamendo");
+    musicFetchJamendo("", genre);
+  }
+  return musicTakeCandidates(false, "");
+}
+
+// ---------------------------------------------------------------------------
+//  V3.55.0: laporan status musik ke aplikasi HP
+//  {"t":"music","ev":"playing|paused|ended|failed|stopped","title":..,"artist":..,"live":0/1}
+// ---------------------------------------------------------------------------
+static void musicNotify(const char* ev) {
+  JsonDocument doc(ABOT_JSON_ALLOC);
+  doc["t"] = "music";
+  doc["ev"] = ev;
+  if (musicIndex >= 0 && musicIndex < musicCount) {
+    doc["title"] = musicList[musicIndex].title;
+    doc["artist"] = musicList[musicIndex].artist;
+    doc["live"] = musicList[musicIndex].live ? 1 : 0;
+  }
+  doc["app"] = musicAppQueue ? 1 : 0;
+  String out;
+  serializeJson(doc, out);
+  linkSend(out);
 }
 
 // ---------------------------------------------------------------------------
@@ -332,7 +514,7 @@ static bool musicStartTrack(int i) {
   }
   delay(100);   // beri waktu audioI2S melepas stream lama
 
-  const String url = musicResolveUrl(musicList[i].url);
+  const String url = musicList[i].live ? musicList[i].url : musicResolveUrl(musicList[i].url);
   if (musicAbortFlag) {
     StateLock lock;
     musicState = MUS_STOPPED;
@@ -358,6 +540,16 @@ static void musicAdvance(int dir) {
 static void musicOnTrackFail() {
   musicFailStreak++;
   audioI2S.stopSong();
+  if (musicAppQueue) {
+    {
+      StateLock lock;
+      musicState      = MUS_STOPPED;
+      musicHasStarted = false;
+    }
+    musicFailStreak = 0;
+    musicNotify("failed");
+    return;
+  }
   if (musicFailStreak >= 3 || musicCount <= 1) {
     {
       StateLock lock;
@@ -395,9 +587,12 @@ static void musicTick() {
   if (musicStopReq) {
     audioI2S.stopSong();
     musicStopReq = false;
-    StateLock lock;
-    musicState      = MUS_STOPPED;
-    musicHasStarted = false;
+    {
+      StateLock lock;
+      musicState      = MUS_STOPPED;
+      musicHasStarted = false;
+    }
+    if (musicAppQueue) musicNotify("stopped");
     return;
   }
 
@@ -419,6 +614,9 @@ static void musicTick() {
         musicPausedAccumMs = 0;
         musicFailStreak    = 0;
         musicEof           = false;
+      }
+      if (musicState == MUS_PLAYING) {
+        musicNotify("playing");
       } else if (millis() - musicLoadStartMs > MUSIC_LOAD_TIMEOUT_MS) {
         Serial.println("[MUSIC] timeout memuat lagu");
         musicOnTrackFail();
@@ -440,19 +638,36 @@ static void musicTick() {
         (musicDurationSec > 0 && el > (uint32_t)musicDurationSec + 5);
         
       if (ended) {
-        Serial.println("[MUSIC] lagu selesai atau terputus -> berikutnya");
         musicEof = false;
         musicLastRunningMs = 0; // Reset
-        musicAdvance(+1);
+        const bool live = musicIndex >= 0 && musicIndex < musicCount && musicList[musicIndex].live;
+        if (live) {
+          Serial.println("[MUSIC] stream radio terputus -> sambung ulang");
+          if (!musicStartTrack(musicIndex)) musicOnTrackFail();
+        } else if (musicAppQueue) {
+          Serial.println("[MUSIC] lagu dari HP selesai -> HP memilih lagu berikutnya");
+          {
+            StateLock lock;
+            musicState      = MUS_STOPPED;
+            musicHasStarted = false;
+          }
+          musicNotify("ended");
+        } else {
+          Serial.println("[MUSIC] lagu selesai atau terputus -> berikutnya");
+          musicAdvance(+1);
+        }
       }
     }
   } else if (st == MUS_PAUSED) {
     if (millis() - musicPauseStartMs > MUSIC_SOFT_PAUSE_MAX_MS) {
       Serial.println("[MUSIC] jeda terlalu lama, stream dilepas");
       audioI2S.stopSong();
-      StateLock lock;
-      musicState      = MUS_STOPPED;
-      musicHasStarted = false;
+      {
+        StateLock lock;
+        musicState      = MUS_STOPPED;
+        musicHasStarted = false;
+      }
+      if (musicAppQueue) musicNotify("stopped");
     }
   }
 }
@@ -469,11 +684,17 @@ static void musicRequestPost(uint8_t cmd, const String& query, const String& gen
 }
 
 // Putar satu URL audio langsung, tanpa pencarian Audius/Jamendo.
-static void musicRequestUrl(const String& url) {
+// V3.55.0: judul/artis/durasi dari aplikasi HP ikut ditampilkan di OLED.
+static void musicRequestUrl(const String& url, const String& title = "", const String& artist = "",
+                            int durationSec = 0, bool live = false) {
   {
     StateLock lock;
-    musicReqCmd = MCMD_PLAY_URL;
-    musicReqUrl = url;
+    musicReqCmd    = MCMD_PLAY_URL;
+    musicReqUrl    = url;
+    musicReqTitle  = title;
+    musicReqArtist = artist;
+    musicReqDur    = durationSec;
+    musicReqLive   = live;
   }
   markUserActivity();
   if (voiceTaskHandle) xTaskNotify(voiceTaskHandle, 0x02, eSetBits);
@@ -493,26 +714,41 @@ static void musicPostFromAct(const String& cmdStr, const String& query, const St
 
 static void musicServiceRequest() {
   uint8_t cmd;
-  String  q, g, u;
+  String  q, g, u, ut, ua;
+  int     ud = 0;
+  bool    ul = false;
   {
     StateLock lock;
     cmd = musicReqCmd;
     q   = musicReqQuery;
     g   = musicReqGenre;
     u   = musicReqUrl;
-    musicReqCmd   = MCMD_NONE;
-    musicReqQuery = "";
-    musicReqGenre = "";
-    musicReqUrl   = "";
+    ut  = musicReqTitle;
+    ua  = musicReqArtist;
+    ud  = musicReqDur;
+    ul  = musicReqLive;
+    musicReqCmd    = MCMD_NONE;
+    musicReqQuery  = "";
+    musicReqGenre  = "";
+    musicReqUrl    = "";
+    musicReqTitle  = "";
+    musicReqArtist = "";
+    musicReqDur    = 0;
+    musicReqLive   = false;
   }
   if (cmd == MCMD_NONE) return;
   musicAbortFlag = false;
 
   if (cmd == MCMD_STOP) {
+    const bool wasApp = musicAppQueue;
     musicDropStream();
+    if (wasApp) musicNotify("stopped");
     musicIndex = -1;
+    musicAppQueue = false;
     return;
   }
+  // Perintah dari suara/tombol untuk mencari lagu baru mengakhiri mode antrean HP.
+  if (cmd == MCMD_PLAY) musicAppQueue = false;
 
   if (WiFi.status() != WL_CONNECTED) {
     musicSay("Koneksi internet lagi putus, musiknya belum bisa diputar.");
@@ -525,26 +761,16 @@ static void musicServiceRequest() {
       return;
     }
     audioI2S.stopSong();
+    musicAppQueue = true;
+    musicFailStreak = 0;
     musicCount = 1;
-    musicIndex = 0;
-    musicList[0].title    = "Link";
-    musicList[0].artist   = "";
+    musicList[0].title    = ut.length() ? ut : String("Musik dari HP");
+    musicList[0].artist   = ua;
     musicList[0].url      = u;
-    musicList[0].duration = 0;
-    musicSetDisplay("Memutar link...", "", 0);
-    {
-      StateLock lock;
-      musicState       = MUS_LOADING;
-      musicHasStarted  = false;
-      musicLoadStartMs = millis();
-    }
-    delay(100);
-    // shortcut: link harus direct audio (mp3/aac), redirect tidak di-resolve
-    ampWake();
-    if (!audioI2S.connecttohost(u.c_str())) {
-      musicOnTrackFail();
-      return;
-    }
+    musicList[0].duration = ud;
+    musicList[0].live     = ul;
+    // Lagu (mis. Audius) di-resolve redirect-nya di musicStartTrack; radio tidak.
+    if (!musicStartTrack(0)) musicOnTrackFail();
     return;
   }
 
@@ -558,9 +784,12 @@ static void musicServiceRequest() {
   if (cmd == MCMD_PAUSE) {
     if (musicState == MUS_PLAYING) {
       audioI2S.pauseResume();
-      StateLock lock;
-      musicState        = MUS_PAUSED;
-      musicPauseStartMs = millis();
+      {
+        StateLock lock;
+        musicState        = MUS_PAUSED;
+        musicPauseStartMs = millis();
+      }
+      musicNotify("paused");
     }
     return;
   }
@@ -569,9 +798,12 @@ static void musicServiceRequest() {
     if (musicState == MUS_PAUSED) {
       ampWake();
       audioI2S.pauseResume();
-      StateLock lock;
-      musicPausedAccumMs += millis() - musicPauseStartMs;
-      musicState = MUS_PLAYING;
+      {
+        StateLock lock;
+        musicPausedAccumMs += millis() - musicPauseStartMs;
+        musicState = MUS_PLAYING;
+      }
+      musicNotify("playing");
       return;
     }
     if (musicState == MUS_PLAYING || musicState == MUS_LOADING) return;
@@ -602,12 +834,20 @@ static void musicServiceRequest() {
 
   int n = musicFetchPlaylist(q, g);
 
-  // --- FIX: JIKA LAGU SPESIFIK TIDAK DITEMUKAN, JANGAN ASAL PUTAR ---
-  if (n <= 0 && q.length() > 0) { 
-    musicDropStream();
-    String msg = "Maaf, lagu \"" + q + "\" tidak ada di katalog. Coba minta genre lain ya.";
-    musicSay(msg);
-    return;
+  // Lagu spesifik tidak ditemukan: beri tahu dengan jujur. Bila LLM memberi
+  // genre cadangan, putar lagu bergenre serupa; kalau tidak, berhenti.
+  bool usedGenreFallback = false;
+  if (n <= 0 && q.length() > 0 && !musicAbortFlag) {
+    if (g.length() > 0) {
+      Serial.printf("[MUSIC] '%s' tidak ditemukan -> cadangan genre '%s'\n", q.c_str(), g.c_str());
+      n = musicFetchPlaylist("", g);
+      usedGenreFallback = (n > 0);
+    }
+    if (n <= 0) {
+      musicDropStream();
+      musicSay("Maaf, lagu " + q + " belum ada di katalog musik gratis. Coba minta genre atau lagu lain ya.");
+      return;
+    }
   }
 
   // Jika kosong dan tidak ada query (minta putar acak), baru cari populer
@@ -627,7 +867,9 @@ static void musicServiceRequest() {
   }
   
   // Jika user minta genre (bukan judul spesifik), boleh putar acak
-  if (q.length() == 0 && g.length() > 0) {
+  if (usedGenreFallback) {
+    musicSay("Lagu " + q + " belum ada di katalog musik gratis, jadi aku putarkan lagu " + g + " yang serupa ya.");
+  } else if (q.length() == 0 && g.length() > 0) {
     musicSay("Oke, ini lagu dengan genre " + g + ".");
   }
 

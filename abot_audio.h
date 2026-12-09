@@ -226,7 +226,7 @@ static String groqSttRequest(const uint8_t* wav, size_t wavLen,
 
   if (code == 200) {
     String body = http.getString();
-    JsonDocument doc;
+    JsonDocument doc(ABOT_JSON_ALLOC);
     DeserializationError err = deserializeJson(doc, body);
     if (!err) {
       const char* text = doc["text"] | "";
