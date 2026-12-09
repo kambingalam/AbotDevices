@@ -235,6 +235,11 @@ void handleArrival() {
 }
 
 void renderArrival() {
+  // V3.56.0: 3,5 detik pertama wajah senang "SAMPAI!", lalu pengingat.
+  if (millis() - arrivalStartedAt < 3500) {
+    roboEyes.render(FACE_SCENE_ARRIVE);
+    return;
+  }
   beginFrame();
   drawCenteredText("SUDAH SAMPAI!", 1, 1);
   gfxLine(25, 11, 102, 11);

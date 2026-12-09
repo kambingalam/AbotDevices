@@ -1,6 +1,6 @@
 /*
   ============================================================================
-   OJOL ASSISTEN (ABOT) V3.55.2 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
+   OJOL ASSISTEN (ABOT) V3.56.0 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
   ============================================================================
    Fungsi    : Display navigasi + AI companion + voice chat + Music Player
    Target    : ESP32-S3 N16R8 (16 MB flash, OPI PSRAM) + OLED SSD1306 128x64 (I2C)
@@ -13,6 +13,17 @@
                CFG?  |  CFG CLEAR
    Library   : U8g2, FluxGarage RoboEyes, ArduinoJson (v7), PubSubClient,
                ESP32-audioI2S
+
+   V3.56.0 PERUBAHAN (wajah ABOT v2, dasar 3.55.2):
+     • Mesin wajah baru abot_face.h (gaya EMO) menggantikan RoboEyes; nama
+       objek roboEyes dan API-nya tetap, jadi alur lama tidak berubah.
+       Bentuk mata (ukuran, potongan miring, lengkung, kelopak) berubah halus
+       antar ekspresi; kedip squash & stretch, lirik dengan perspektif, napas.
+     • Adegan: siaga, mendengar (REC + bar level mic), berpikir (tiga titik),
+       bicara (mata busur + mulut bergelombang + subtitle berjalan),
+       tidur (mata mangkuk + zZ), tiba ("SAMPAI!" 3,5 s lalu pengingat).
+     • Mood AI baru: love (mata hati), surprised (mata besar + !),
+       sad (mata turun + air mata); angry menampilkan tanda marah sesaat.
 
    V3.55.2 PERUBAHAN (menu 2 tombol, dasar 3.55.1):
      • Menu "MAU LANJUT?" tidak lagi menampilkan huruf keyboard Serial.
@@ -190,6 +201,7 @@ enum DestinationStage : unsigned char;
 #include "abot_gfx.h"
 #include "abot_helpers.h"
 #include "abot_power.h"
+#include "abot_face.h"   // V3.56.0: mesin wajah ABOT v2
 
 // ===========================================================================
 //  FORWARD DECLARATIONS

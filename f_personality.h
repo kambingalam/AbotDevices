@@ -82,6 +82,7 @@ void setCharacterEmotion(CharacterEmotion emotion) {
   currentCharacterEmotion = emotion;
   characterReactionActive = false;
   characterReactionUntil = 0;
+  roboEyes.setExpression(FACE_EXPR_NONE);
   switch (emotion) {
     case CHARACTER_DEFAULT: setEyeMood(EYE_DEFAULT); break;
     case CHARACTER_LISTENING: setEyeMood(EYE_HAPPY); break;
@@ -95,8 +96,24 @@ void setCharacterEmotion(CharacterEmotion emotion) {
       setEyeMood(EYE_DEFAULT);
       roboEyes.anim_confused();
       break;
-    case CHARACTER_ANGRY: setEyeMood(EYE_ANGRY); break;
+    case CHARACTER_ANGRY:
+      setEyeMood(EYE_ANGRY);
+      roboEyes.setExpression(FACE_EXPR_ANGRY, 3500);
+      break;
     case CHARACTER_TIRED: setEyeMood(EYE_TIRED); break;
+    // V3.56.0: ekspresi baru wajah v2 (mood dari AI)
+    case CHARACTER_LOVE:
+      setEyeMood(EYE_HAPPY);
+      roboEyes.setExpression(FACE_EXPR_LOVE, 5000);
+      break;
+    case CHARACTER_SURPRISED:
+      setEyeMood(EYE_DEFAULT);
+      roboEyes.setExpression(FACE_EXPR_SURPRISED, 3000);
+      break;
+    case CHARACTER_SAD:
+      setEyeMood(EYE_DEFAULT);
+      roboEyes.setExpression(FACE_EXPR_SAD, 5000);
+      break;
   }
 }
 
@@ -264,14 +281,14 @@ void updateSleepMode() {
 }
 
 void renderSleep() {
-  roboEyes.update();
+  roboEyes.render(FACE_SCENE_SLEEP);
 }
 
 // ===========================================================================
 //  LISTENING / THINKING VISUALS
 // ===========================================================================
 void renderListening() {
-  roboEyes.update();
+  roboEyes.render(FACE_SCENE_LISTEN);
 }
 
 void beginThinkingVisual() {
@@ -310,8 +327,7 @@ void cancelThinking() {
 }
 
 void renderThinking() {
-  roboEyes.update();
-  updateThinkingGaze();
+  roboEyes.render(FACE_SCENE_THINK);
 }
 
 void startListening() {

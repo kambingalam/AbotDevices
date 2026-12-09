@@ -263,93 +263,6 @@ volatile bool overlayListening = false;
 volatile bool overlayThinking = false;
 volatile bool overlaySleep = false;
 
-class RoboEyesDisplayProxy {
-public:
-  explicit RoboEyesDisplayProxy(U8G2& target)
-    : gfx_(&target) {}
-  void clearDisplay() {
-    gfx_->clearBuffer();
-  }
-  void fillRoundRect(int16_t x, int16_t y, int16_t w, int16_t h,
-                     int16_t r, uint16_t color) {
-    gfxFillRoundRect(x, y, w, h, r, (uint8_t)color);
-  }
-  void fillTriangle(int16_t x0, int16_t y0, int16_t x1, int16_t y1,
-                    int16_t x2, int16_t y2, uint16_t color) {
-    gfxFillTriangle(x0, y0, x1, y1, x2, y2, (uint8_t)color);
-  }
-  void display() {
-    if (overlaySleep) {
-      gfx_->clearBuffer();  // buang mata RoboEyes, ganti adegan tidur
-      drawSleepScene();
-    } else if (overlayListening) drawListeningOverlay();
-    else if (overlayThinking) drawThinkingOverlay();
-    gfxFlush();
-  }
-
-private:
-  U8G2* gfx_;
-
-  static void drawListeningOverlay() {
-    gfxFillRect(0, 0, 26, 15, COLOR_BLACK);
-    gfxRoundFrame(3, 2, 5, 8, 1);
-    gfxLine(1, 7, 1, 9);
-    gfxLine(9, 7, 9, 9);
-    gfxLine(5, 10, 5, 12);
-    gfxLine(3, 13, 7, 13);
-
-    if (!audioMicReady) return;
-    const int level = (int)audioMicBars;
-    for (int i = 0; i < 4; i++) {
-      if (i < level) {
-        int h = 2 + i * 2;
-        gfxLine(13 + i * 3, 13 - h, 13 + i * 3, 13);
-      }
-    }
-  }
-
-  // Satu Z dari 3 garis; s = panjang sisi.
-  static void drawZ(int x, int y, int s) {
-    gfxLine(x, y, x + s, y);
-    gfxLine(x + s, y, x, y + s);
-    gfxLine(x, y + s, x + s, y + s);
-  }
-
-  // Mode tidur: mata terpejam melengkung yang naik-turun pelan seperti napas,
-  // dua Z kecil melayang bergantian ke kanan atas.
-  static void drawSleepScene() {
-    const unsigned long t = millis();
-    const float breath = sinf((float)(t % 5000UL) * (6.2831853f / 5000.0f));  // -1..1
-    const int cy = 34 + (int)(breath + 1.5f);  // geser 0..2 px
-
-    // (‿ ‿) kelopak terpejam, dua busur supaya tebalnya 2 px
-    u8g2.setDrawColor(COLOR_WHITE);
-    const int eyeX[2] = { 41, 87 };
-    for (int i = 0; i < 2; i++) {
-      u8g2.drawEllipse(eyeX[i], cy, 16, 6,
-                       U8G2_DRAW_LOWER_LEFT | U8G2_DRAW_LOWER_RIGHT);
-      u8g2.drawEllipse(eyeX[i], cy, 16, 7,
-                       U8G2_DRAW_LOWER_LEFT | U8G2_DRAW_LOWER_RIGHT);
-    }
-
-    // dua Z melayang pelan ke kanan atas, bergantian
-    constexpr unsigned long CYCLE = 4400UL;
-    for (int i = 0; i < 2; i++) {
-      const float p = (float)((t + i * (CYCLE / 2)) % CYCLE) / (float)CYCLE;
-      if (p > 0.9f) continue;  // jeda sebelum muncul lagi
-      drawZ(100 + (int)(p * 10.0f), 24 - (int)(p * 20.0f), 4 + (int)(p * 4.0f));
-    }
-  }
-
-  static void drawThinkingOverlay() {
-    const int phase = (millis() / 450UL) % 3;
-    const char* dots = (phase == 0) ? "." : (phase == 1) ? ".."
-                                                         : "...";
-    gfxFillRect(0, 0, 20, 8, COLOR_BLACK);
-    gfxText(2, 0, dots, 1, COLOR_WHITE);
-  }
-};
-
 #ifdef N
 #undef N
 #endif
@@ -381,6 +294,6 @@ constexpr uint8_t OJOL_POS_E = 3;
 constexpr uint8_t OJOL_POS_W = 7;
 constexpr uint8_t OJOL_POS_NW = 8;
 
-RoboEyesDisplayProxy roboEyesDisplay(u8g2);
-RoboEyes<RoboEyesDisplayProxy> roboEyes(roboEyesDisplay);
+// V3.56.0: objek roboEyes sekarang mesin wajah ABOT v2 (abot_face.h,
+// di-include setelah abot_helpers.h).
 

@@ -27,7 +27,10 @@ enum CharacterEmotion : unsigned char { CHARACTER_DEFAULT,
                                         CHARACTER_LAUGH,
                                         CHARACTER_CONFUSED,
                                         CHARACTER_ANGRY,
-                                        CHARACTER_TIRED };
+                                        CHARACTER_TIRED,
+                                        CHARACTER_LOVE,        // V3.56.0
+                                        CHARACTER_SURPRISED,   // V3.56.0
+                                        CHARACTER_SAD };       // V3.56.0
 enum AbotPersonality : unsigned char { ABOT_NEUTRAL,
                                        ABOT_MORNING,
                                        ABOT_DAY,

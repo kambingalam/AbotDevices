@@ -959,43 +959,9 @@ void updateHUDLatch() {
   }
 }
 
+// V3.56.0: wajah bicara (mata busur + mulut bergelombang) dan subtitle
+// berjalan dari bagian TTS yang sedang diucapkan.
 void renderVoiceText() {
-  beginFrame();
-  drawCenteredText("ABOT", 0, 1);
-  gfxLine(12, 10, 115, 10);
-
-  String text = stripNonAscii(currentTtsPart);
-  if (text.length() == 0) {
-    presentFrame();
-    return;
-  }
-
-  const int maxChars = 21;
-  const int len = text.length();
-  int pos = 0, lines = 0, y = 13;
-
-  while (pos < len && lines < 5) {
-    int end = pos + maxChars;
-    if (end >= len) {
-      end = len;
-    } else {
-      int sp = text.lastIndexOf(' ', end);
-      if (sp > pos) end = sp;
-    }
-
-    String line = text.substring(pos, end);
-    line.trim();
-
-    if (line.length() > 0) {
-      gfxText(0, y, line);
-      y += 10;
-      lines++;
-    }
-
-    pos = end;
-    while (pos < len && text[pos] == ' ') pos++;
-  }
-
-  presentFrame();
+  roboEyes.render(FACE_SCENE_TALK, stripNonAscii(currentTtsPart));
 }
 

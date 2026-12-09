@@ -175,7 +175,7 @@ static String buildSystemPrompt(const String& extra) {
        "card: teks di layar untuk show quiz, trivia, humor, story, atau card. "
        "ASCII saja tanpa emoji, maksimal 220 karakter. Boleh dikosongkan kalau sama dengan say.\n"
        "city: nama kota HANYA jika show=weather dan pengguna menyebut kota tertentu.\n"
-       "mood: ekspresi mata sesuai nada jawaban: default, happy, laugh, confused, angry, tired.\n"
+       "mood: ekspresi mata sesuai nada jawaban: default, happy, laugh, confused, angry, tired, love (terima kasih/sayang), surprised (kaget/wow), sad (sedih/prihatin).\n"
        "volume: none, up, down, mute, unmute.\n"
        "verdict: hanya saat ada kuis aktif dan pengguna menjawabnya: correct, wrong, atau unknown. Selain itu kosongkan.\n"
        "music: hanya saat show=music: play, pause, resume, next, atau stop. Kalau pengguna minta putar lagu, isi play.\n"
@@ -540,6 +540,9 @@ static CharacterEmotion moodFromString(const String& m) {
   if (m == "confused") return CHARACTER_CONFUSED;
   if (m == "angry") return CHARACTER_ANGRY;
   if (m == "tired") return CHARACTER_TIRED;
+  if (m == "love") return CHARACTER_LOVE;
+  if (m == "surprised") return CHARACTER_SURPRISED;
+  if (m == "sad") return CHARACTER_SAD;
   return CHARACTER_HAPPY;
 }
 
