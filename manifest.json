@@ -1,18 +1,17 @@
 {
   "schema": 1,
   "device": "abot-esp32s3",
-  "version": "3.55.1",
+  "version": "3.55.2",
   "min_version": "3.51.0",
-  "url": "https://github.com/kambingalam/AbotDevices/releases/download/V3_55_1/ABOT_V3_55_1.ino.bin",
-  "size": 2470112,
-  "sha256": "b9fc4f8ff29c83ee87a189df4928d1617aee454771cd021b5d134a9304a5a317",
+  "url": "https://github.com/kambingalam/AbotDevices/releases/download/V3_55_2/ABOT_V3_55_2.ino.bin",
+  "size": 2472208,
+  "sha256": "51029b0ae82085c00a0c06fb550dbfafeb2a2194bd18b9ce6bd05ec51ec510e4",
   "min_battery": 30,
   "released": "2026-12-09",
   "notes": [
-    "Layar jam baru bergaya angka blok besar (jam, menit, detik) + tanggal dan suhu",
-    "Layar cuaca baru dengan ikon animasi (cerah, berawan, kabut, hujan, badai) dan suhu besar",
-    "OLED lebih ringan: hanya bagian layar yang berubah yang dikirim (60 fps saat bergerak)",
-    "Minta lagu lewat suara lebih akurat; bila tidak ada di katalog, ABOT memutar genre serupa",
-    "Musik bisa dikendalikan dari aplikasi HP (putar, jeda, lanjut, stop)"
+    "Menu MAU LANJUT? baru untuk 2 tombol: ACTION tekan = ganti, ACTION tahan = pilih, TALK tekan = tutup",
+    "Layar jam angka blok besar + tanggal dan suhu; layar cuaca dengan ikon animasi",
+    "OLED lebih ringan: hanya bagian layar yang berubah yang dikirim",
+    "Minta lagu lewat suara lebih akurat; bila tidak ada di katalog, ABOT memutar genre serupa"
   ]
 }
