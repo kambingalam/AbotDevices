@@ -51,7 +51,8 @@ void updateButtons() {
       if (otaActive || otaLaunched) return;
       if (talkLongTriggered && listeningActive) stopListening();
       else if (!talkLongTriggered && held < BUTTON_HOLD_MS) {
-        startInfoMode();
+        if (companionNextMenuActive) closeCompanionNextMenu();  // V3.55.2: TALK tekan = tutup menu
+        else startInfoMode();
       }
     }
   }
@@ -83,6 +84,11 @@ void updateButtons() {
       }
       if (otaActive || otaLaunched) return;
       if (listeningActive) return;
+      if (companionNextMenuActive) {  // V3.55.2: menu 2 tombol
+        if (held < BUTTON_HOLD_MS) companionNextMenuStep();
+        else companionNextMenuChoose();
+        return;
+      }
       if (held < BUTTON_HOLD_MS) startActionButtonFunction();
       else if (musicHasSession()) musicRequestPost(MCMD_NEXT, "", "");
       else startActionCompanionRandom();

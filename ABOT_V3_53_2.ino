@@ -1,6 +1,6 @@
 /*
   ============================================================================
-   OJOL ASSISTEN (ABOT) V3.55.1 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
+   OJOL ASSISTEN (ABOT) V3.55.2 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
   ============================================================================
    Fungsi    : Display navigasi + AI companion + voice chat + Music Player
    Target    : ESP32-S3 N16R8 (16 MB flash, OPI PSRAM) + OLED SSD1306 128x64 (I2C)
@@ -13,6 +13,12 @@
                CFG?  |  CFG CLEAR
    Library   : U8g2, FluxGarage RoboEyes, ArduinoJson (v7), PubSubClient,
                ESP32-audioI2S
+
+   V3.55.2 PERUBAHAN (menu 2 tombol, dasar 3.55.1):
+     • Menu "MAU LANJUT?" tidak lagi menampilkan huruf keyboard Serial.
+       Kartu bergambar (KUIS, TRIVIA, CERITA, HUMOR, MUSIK, SELESAI):
+       ACTION tekan = ganti, ACTION tahan = pilih (bar terisi), TALK tekan =
+       tutup, TALK tahan = bicara. Garis atas = sisa waktu menu.
 
    V3.55.1 PERUBAHAN (tampilan & musik suara, dasar 3.55.0):
      • Layar JAM baru: angka blok 7-segmen (HH 26x60 px di kiri, MM & SS di
@@ -209,6 +215,8 @@ void renderCompanion();
 void renderCompanionNextMenu();
 void openCompanionNextMenu(unsigned long delayMs);
 void closeCompanionNextMenu();
+void companionNextMenuStep();
+void companionNextMenuChoose();
 void handleArrival();
 void startNavigationAI();
 void startOSRM();

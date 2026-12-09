@@ -259,6 +259,8 @@ unsigned long companionNextMenuPageAt = 0;
 unsigned long companionNextMenuOpenedAt = 0;
 unsigned long companionNextMenuDelayMs = 350;
 int companionNextMenuPage = 0;
+int companionNextMenuSel = 0;                  // V3.55.2: pilihan aktif menu 2 tombol
+unsigned long companionNextMenuChangedAt = 0;  // V3.55.2: animasi geser kartu
 
 String companionPages[MAX_COMPANION_PAGES][MAX_COMPANION_LINES];
 int companionPageCount = 0;

@@ -342,6 +342,8 @@ void openCompanionNextMenu(unsigned long delayMs) {
   companionNextMenuAt = millis() + delayMs;
   companionNextMenuPageAt = 0;
   companionNextMenuPage = 0;
+  companionNextMenuSel = 0;
+  companionNextMenuChangedAt = 0;
   hudActive = false;
   hudSuppressUntil = millis() + HUD_SUPPRESS_DURATION;
 }
@@ -405,20 +407,141 @@ void renderCompanion() {
   presentFrame();
 }
 
+// ---------------------------------------------------------------------------
+//  V3.55.2: menu "MAU LANJUT?" untuk 2 tombol fisik.
+//  ACTION tekan = ganti pilihan, ACTION tahan = pilih, TALK tekan = tutup,
+//  TALK tahan = bicara (seperti biasa). Huruf Serial Q/T/S/D/H/X tetap jalan.
+// ---------------------------------------------------------------------------
+constexpr int NEXT_MENU_COUNT = 6;
+static const char* const NEXT_MENU_NAME[NEXT_MENU_COUNT] = {
+  "KUIS", "TRIVIA", "CERITA", "HUMOR", "MUSIK", "SELESAI"
+};
+static const char* const NEXT_MENU_SUB[NEXT_MENU_COUNT] = {
+  "kuis lagi", "fakta unik", "dongeng", "lelucon", "putar lagu", "tutup menu"
+};
+
+static void nextMenuIcon(int index, int x, int y) {
+  switch (index) {
+    case 0:  // gelembung bicara + tanda tanya
+      gfxFillRoundRect(x, y, 24, 19, 5);
+      gfxFillTriangle(x + 5, y + 18, x + 11, y + 18, x + 4, y + 24);
+      gfxText(x + 7, y, "?", 2, COLOR_BLACK);
+      break;
+    case 1:  // bola lampu
+      gfxFillCircle(x + 12, y + 9, 8);
+      gfxFillRect(x + 8, y + 16, 9, 3);
+      gfxFillRect(x + 9, y + 20, 7, 2);
+      gfxFillRect(x + 10, y + 23, 5, 1);
+      gfxLine(x + 10, y + 6, x + 12, y + 12, COLOR_BLACK);
+      gfxLine(x + 14, y + 6, x + 12, y + 12, COLOR_BLACK);
+      gfxLine(x - 1, y + 9, x + 1, y + 9);
+      gfxLine(x + 23, y + 9, x + 25, y + 9);
+      gfxLine(x + 2, y, x + 4, y + 2);
+      gfxLine(x + 22, y, x + 20, y + 2);
+      break;
+    case 2:  // buku terbuka
+      gfxFillTriangle(x, y + 4, x + 11, y + 6, x + 11, y + 22);
+      gfxFillTriangle(x, y + 4, x + 11, y + 22, x, y + 20);
+      gfxFillTriangle(x + 13, y + 6, x + 24, y + 4, x + 24, y + 20);
+      gfxFillTriangle(x + 13, y + 6, x + 24, y + 20, x + 13, y + 22);
+      for (int k = 0; k < 3; k++) {
+        gfxLine(x + 2, y + 9 + k * 4, x + 9, y + 10 + k * 4, COLOR_BLACK);
+        gfxLine(x + 15, y + 10 + k * 4, x + 22, y + 9 + k * 4, COLOR_BLACK);
+      }
+      break;
+    case 3:  // wajah tertawa
+      gfxFillCircle(x + 12, y + 12, 11);
+      gfxLine(x + 5, y + 9, x + 8, y + 6, COLOR_BLACK);
+      gfxLine(x + 8, y + 6, x + 10, y + 9, COLOR_BLACK);
+      gfxLine(x + 14, y + 9, x + 16, y + 6, COLOR_BLACK);
+      gfxLine(x + 16, y + 6, x + 19, y + 9, COLOR_BLACK);
+      gfxFillCircle(x + 12, y + 15, 5, COLOR_BLACK);
+      gfxFillRect(x + 5, y + 10, 15, 5);
+      break;
+    case 4:  // not balok
+      gfxFillCircle(x + 5, y + 19, 4);
+      gfxFillCircle(x + 18, y + 16, 4);
+      gfxFillRect(x + 8, y + 3, 2, 16);
+      gfxFillRect(x + 21, y, 2, 16);
+      gfxFillTriangle(x + 8, y + 3, x + 22, y, x + 22, y + 5);
+      gfxFillTriangle(x + 8, y + 3, x + 22, y + 5, x + 8, y + 8);
+      break;
+    default:  // centang
+      gfxFillRoundRect(x, y, 24, 24, 6);
+      for (int k = 0; k < 3; k++) {
+        gfxLine(x + 5, y + 12 + k, x + 10, y + 17 + k, COLOR_BLACK);
+        gfxLine(x + 10, y + 17 + k, x + 19, y + 7 + k, COLOR_BLACK);
+      }
+      break;
+  }
+}
+
+void companionNextMenuStep() {
+  companionNextMenuSel = (companionNextMenuSel + 1) % NEXT_MENU_COUNT;
+  companionNextMenuChangedAt = millis();
+  companionNextMenuOpenedAt = millis();  // tiap tekan, batas waktu diulang
+}
+
+void companionNextMenuChoose() {
+  const int choice = companionNextMenuSel;
+  closeCompanionNextMenu();
+  Serial.printf("[MENU] pilih %s\n", NEXT_MENU_NAME[choice]);
+  switch (choice) {
+    case 0: startCompanion(COMPANION_QUIZ); break;
+    case 1: startCompanion(COMPANION_TRIVIA); break;
+    case 2: startCompanion(COMPANION_STORY); break;
+    case 3: startCompanion(COMPANION_HUMOR); break;
+    case 4: musicRequestPost(MCMD_PLAY, "", ""); break;
+    default: break;  // SELESAI
+  }
+}
+
 void renderCompanionNextMenu() {
+  const unsigned long now = millis();
+  const int sel = constrain(companionNextMenuSel, 0, NEXT_MENU_COUNT - 1);
   beginFrame();
-  drawCenteredText("MAU LANJUT?", 0, 1);
-  gfxLine(12, 9, 115, 9);
-  if (companionNextMenuPage == 0) {
-    gfxText(5, 16, "Q  QUIZ LAGI");
-    gfxText(5, 28, "T  TRIVIA");
-    gfxText(5, 40, "S  STORY");
-    gfxText(5, 52, "D  MUSIK");
+
+  gfxText(2, 0, "MAU LANJUT?");
+  for (int i = 0; i < NEXT_MENU_COUNT; i++) {
+    const int x = 88 + i * 7;
+    if (i == sel) {
+      gfxFillRect(x, 2, 5, 5);
+    } else {
+      gfxFrame(x + 1, 3, 3, 3);
+    }
+  }
+  // Garis atas = sisa waktu sebelum menu menutup sendiri.
+  unsigned long used = now - companionNextMenuOpenedAt;
+  if (used > COMPANION_NEXT_MENU_TIMEOUT) used = COMPANION_NEXT_MENU_TIMEOUT;
+  gfxFillRect(0, 11, (int)(128UL * (COMPANION_NEXT_MENU_TIMEOUT - used) / COMPANION_NEXT_MENU_TIMEOUT), 1);
+
+  // Kartu pilihan, masuk dari kanan selama 160 ms setelah diganti.
+  int slideX = 0;
+  const unsigned long sinceChange = now - companionNextMenuChangedAt;
+  if (companionNextMenuChangedAt != 0 && sinceChange < 160) {
+    slideX = (int)(48 - (48 * sinceChange) / 160);
+  }
+  nextMenuIcon(sel, 6 + slideX, 17);
+  gfxText(38 + slideX, 17, NEXT_MENU_NAME[sel], 2);
+  gfxText(38 + slideX, 38, NEXT_MENU_SUB[sel]);
+  if ((now / 500) % 2 == 0) gfxFillTriangle(121, 23, 121, 35, 126, 29);
+
+  // Baris bawah: petunjuk tombol, atau bar "tahan" saat ACTION ditekan.
+  const bool actionHeld = (actionStableState == LOW) && !listeningActive;
+  if (actionHeld) {
+    const unsigned long held = now - actionPressedAt;
+    const int fill = (held >= BUTTON_HOLD_MS) ? 126 : (int)(126UL * held / BUTTON_HOLD_MS);
+    gfxFrame(0, 52, 128, 12);
+    gfxFillRect(1, 53, fill, 10);
+    const char* msg = (held >= BUTTON_HOLD_MS) ? "LEPAS = PILIH" : "TAHAN UNTUK PILIH";
+    gfxText((SCREEN_WIDTH - gfxTextWidth(msg)) / 2, 54, msg, 1, 2);  // 2 = XOR
   } else {
-    gfxText(5, 16, "H  HUMOR");
-    gfxText(5, 28, "X  SELESAI");
-    gfxText(5, 40, "Pilih dengan tombol");
-    gfxText(5, 52, "atau suara");
+    static const char* const FOOTER[3] = {
+      "ACTION tekan = GANTI", "ACTION tahan = PILIH", "TALK tekan = TUTUP"
+    };
+    const char* msg = FOOTER[(now / 2000) % 3];
+    gfxFillRect(0, 52, 128, 12);
+    gfxText((SCREEN_WIDTH - gfxTextWidth(msg)) / 2, 54, msg, 1, COLOR_BLACK);
   }
   presentFrame();
 }
