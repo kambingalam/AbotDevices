@@ -36,6 +36,9 @@
 //  token & topik tadi, lalu mengirim auth seperti biasa. auth_ok = server siap.
 //
 //  Reset pabrik: tahan TALK + ACTION saat menyalakan ABOT selama 10 detik.
+//  V3.59.0 UBAH DATA: tahan ACTION saja saat menyalakan 3 detik (atau Serial
+//  "SETUP EDIT"): langsung ke HUBUNGKAN, token & topik tetap, TALK = batal,
+//  tanpa latihan bicara di akhir.
 // ===========================================================================
 
 enum SetupStage : uint8_t {
@@ -60,6 +63,8 @@ constexpr int SETUP_QR_MAX = 29;  // QR versi 3 = 29x29 modul, x2 = 58 px
 constexpr int SETUP_MIC_HEARD_PEAK = 2500;
 static uint8_t setupQrBits[(SETUP_QR_MAX * SETUP_QR_MAX + 7) / 8];
 static int setupQrSize = 0;
+static bool setupQrCompact = false;  // V3.59.0: QR versi 1 muat di area biru
+static bool setupEditMode = false;   // V3.59.0: mode UBAH DATA
 
 static SetupStage setupStage = SETUP_GREET;
 static unsigned long setupStageAt = 0;
@@ -176,10 +181,18 @@ static void setupBuildQr() {
   if (setupQrSize > 0) return;
   esp_qrcode_config_t cfg;
   cfg.display_func = setupQrCapture;
-  cfg.max_qrcode_version = 3;
   cfg.qrcode_ecc_level = ESP_QRCODE_ECC_LOW;
+  // V3.59.0: QR versi 1 (21x21 -> 42 px) muat utuh di area biru 48 px.
+  cfg.max_qrcode_version = 1;
   if (esp_qrcode_generate(&cfg, SETUP_APP_URL) != ESP_OK) setupQrSize = 0;
-  Serial.printf("[SETUP] QR %dx%d -> %s\n", setupQrSize, setupQrSize, SETUP_APP_URL);
+  setupQrCompact = setupQrSize > 0 && setupQrSize <= 21;
+  if (!setupQrCompact) {
+    setupQrSize = 0;
+    cfg.max_qrcode_version = 3;
+    if (esp_qrcode_generate(&cfg, SETUP_APP_URL) != ESP_OK) setupQrSize = 0;
+  }
+  Serial.printf("[SETUP] QR %dx%d (%s) -> %s\n", setupQrSize, setupQrSize,
+                setupQrCompact ? "ringkas, area biru" : "besar, link panjang", SETUP_APP_URL);
 }
 
 static bool setupQrModule(int x, int y) {
@@ -253,6 +266,12 @@ bool setupNeededNow() {
   return cfgWifiSsid.length() == 0 || cfgAuthToken.length() == 0;
 }
 
+// V3.59.0: langkah 1-7 tidak memakai Wi-Fi; jangan biarkan stack Wi-Fi
+// memindai (radio dipakai Bluetooth). Langkah 8 (menyambung) dan seterusnya bebas.
+bool setupHoldsWifi() {
+  return setupModeActive && setupStage < SETUP_CONNECT;
+}
+
 void setupBegin(bool forced) {
   setupModeActive = true;
   setupPaired = false;
@@ -268,6 +287,8 @@ void setupBegin(bool forced) {
   setupWifiState = STEP_RUN;
   setupServerState = STEP_RUN;
   setupAiState = STEP_RUN;
+  setupEditMode = setupEditRequested;  // V3.59.0
+  setupEditRequested = false;
   setupBuildQr();
 
   infoModeActive = false;
@@ -281,9 +302,10 @@ void setupBegin(bool forced) {
   if (sleepModeActive) wakeFromSleep();
   setCharacterEmotion(CHARACTER_HAPPY);
 
-  setupGoto(SETUP_GREET);
-  Serial.printf("[SETUP] Mode SETUP %s. Bluetooth: %s\n", forced ? "dipaksa" : "aktif",
-                bleDeviceName().c_str());
+  // V3.59.0: UBAH DATA langsung ke HUBUNGKAN (pengguna sudah kenal tombol & app).
+  setupGoto(setupEditMode ? SETUP_PAIR : SETUP_GREET);
+  Serial.printf("[SETUP] Mode %s %s. Bluetooth: %s\n", setupEditMode ? "UBAH DATA" : "SETUP",
+                forced ? "dipaksa" : "aktif", bleDeviceName().c_str());
 }
 
 void setupFinish() {
@@ -292,6 +314,8 @@ void setupFinish() {
   setupMicTest = false;
   setupModeActive = false;
   setupPaired = false;
+  setupEditMode = false;
+  wifiForceReconnect = true;  // V3.59.0: Wi-Fi yang ditahan selama SETUP langsung dicoba
   startupOnboardingCompleted = true;
   setCharacterEmotion(CHARACTER_DEFAULT);
   resetNaturalEyeBehavior();
@@ -467,7 +491,12 @@ void setupHandleButton(bool isAction, bool longPress) {
       if (isAction) setupGoto(SETUP_PAIR);
       break;
     case SETUP_PAIR:
-      if (isAction) setupGoto(SETUP_APP);  // lihat QR lagi
+      if (isAction) {
+        setupGoto(SETUP_APP);  // lihat QR lagi
+      } else if (setupEditMode) {
+        Serial.println("[SETUP] Ubah data dibatalkan, setelan lama dipakai");
+        setupFinish();
+      }
       break;
     case SETUP_CONFIRM:
       if (isAction) {
@@ -559,7 +588,7 @@ void setupUpdate() {
         setupAiAt = now;
         setupSendStatus("ai", setupAiState == STEP_OK ? "ok" : "skip");
       } else if (now - setupAiAt > 1800) {
-        if (setupAiState == STEP_OK && WiFi.status() == WL_CONNECTED) setupGoto(SETUP_TRAIN_TALK);
+        if (setupAiState == STEP_OK && WiFi.status() == WL_CONNECTED && !setupEditMode) setupGoto(SETUP_TRAIN_TALK);
         else setupGoto(SETUP_DONE);
       }
       break;
@@ -677,9 +706,10 @@ static void setupSparkle(int x, int y) {
   gfxLine(x, y - 3, x, y + 3);
 }
 
-static void setupDrawQr(int x, int y) {
+// quiet = lebar zona tenang (piksel menyala) di sekeliling QR.
+static void setupDrawQr(int x, int y, int quiet) {
   const int n = setupQrSize;
-  gfxFillRect(x - 2, y - 2, n * 2 + 4, n * 2 + 4, COLOR_WHITE);
+  gfxFillRect(x - quiet, y - quiet, n * 2 + quiet * 2, n * 2 + quiet * 2, COLOR_WHITE);
   for (int r = 0; r < n; r++) {
     for (int c = 0; c < n; c++) {
       if (setupQrModule(c, r)) gfxFillRect(x + c * 2, y + r * 2, 2, 2, COLOR_BLACK);
@@ -755,13 +785,23 @@ void renderSetup() {
     }
 
     case SETUP_APP:
-      if (setupQrSize > 0) {
-        setupDrawQr(3, 3);
-        gfxText(66, 3, "UNDUH APP");
-        gfxText(66, 19, "Scan QR,");
-        gfxText(66, 29, "pasang APK");
-        gfxText(66, 39, "di GitHub");
-        setupFooterInv("ACTION=OK", 64, 64);
+      if (setupQrSize > 0 && setupQrCompact) {
+        // V3.59.0: QR 21x21 (42 px) utuh di area biru y 16-63, zona tenang 3 px.
+        setupHeader("UNDUH APP", step);
+        setupDrawQr(5, 19, 3);
+        gfxText(54, 19, "Scan QR,");
+        gfxText(54, 29, "pasang APK");
+        gfxText(54, 39, "di GitHub");
+        setupFooterInv("ACTION=OK", 54, 74);
+      } else if (setupQrSize > 0) {
+        // Link panjang: QR besar. y=4 agar celah kuning-biru (antara baris 15
+        // dan 16) jatuh tepat di batas modul, bukan membelah satu modul.
+        setupDrawQr(4, 4, 3);
+        gfxText(67, 3, "UNDUH APP");
+        gfxText(67, 19, "Scan QR,");
+        gfxText(67, 29, "pasang APK");
+        gfxText(67, 39, "di GitHub");
+        setupFooterInv("ACTION=OK", 66, 62);
       } else {
         setupHeader("UNDUH APP", step);
         drawCenteredText("Unduh app ABOT", 20, 1);
@@ -772,8 +812,13 @@ void renderSetup() {
       break;
 
     case SETUP_PAIR:
-      setupHeader("HUBUNGKAN", step);
-      if ((now / 600) % 2 == 0) setupBtIcon(64, 3);
+      if (setupEditMode) {  // V3.59.0: pita kuning "UBAH DATA   TALK=BATAL"
+        gfxText(2, 3, "UBAH DATA");
+        gfxText(126 - gfxTextWidth("TALK=BATAL"), 3, "TALK=BATAL");
+      } else {
+        setupHeader("HUBUNGKAN", step);
+        if ((now / 600) % 2 == 0) setupBtIcon(64, 3);
+      }
       gfxText(2, 19, "Buka app ABOT,");
       gfxText(2, 29, "Hubungkan ABOT:");
       drawCenteredText(bleDeviceName(), 42, 2);
@@ -881,17 +926,19 @@ void renderSetup() {
 //  Reset pabrik: tahan TALK + ACTION saat menyalakan, 10 detik.
 //  Dipanggil dari setup() setelah OLED siap (sebelum display task berjalan).
 // ---------------------------------------------------------------------------
-static void setupDrawFactoryReset(unsigned long elapsed) {
-  const int left = 10 - (int)(elapsed / 1000);
+// V3.59.0: layar tahan tombol saat boot dipakai reset pabrik & UBAH DATA.
+static void setupDrawHold(const char* title, const char* l1, const char* l2, const char* l3,
+                          unsigned long elapsed, unsigned long totalMs) {
+  const int left = (int)((totalMs - (elapsed < totalMs ? elapsed : totalMs) + 999) / 1000);
   beginFrame();
-  gfxText(2, 3, "RESET PABRIK");  // pita kuning
-  gfxText(2, 18, "Tahan TALK+ACTION");
-  gfxText(2, 30, "Semua setelan");
-  gfxText(2, 40, "akan dihapus");
+  gfxText(2, 3, title);  // pita kuning
+  gfxText(2, 18, l1);
+  gfxText(2, 30, l2);
+  gfxText(2, 40, l3);
   const int cx = 111;
   const int cy = 38;
   gfxCircle(cx, cy, 14);
-  const float frac = (float)elapsed / 10000.0f;
+  const float frac = (float)elapsed / (float)totalMs;
   const int steps = (int)(frac * 36.0f);
   for (int i = 0; i < steps; i++) {
     const float a0 = -PI / 2.0f + i * (2.0f * PI / 36.0f);
@@ -907,8 +954,57 @@ static void setupDrawFactoryReset(unsigned long elapsed) {
   presentFrame();
 }
 
+static void setupDrawFactoryReset(unsigned long elapsed) {
+  setupDrawHold("RESET PABRIK", "Tahan TALK+ACTION", "Semua setelan", "akan dihapus", elapsed, 10000);
+}
+
+static void setupFactoryResetLoop();
+
+// V3.59.0: tahan ACTION saja 3 detik saat menyalakan -> mode UBAH DATA.
+// Menunggu tombol dilepas supaya tekanan ini tidak terbaca sebagai ACTION
+// di langkah HUBUNGKAN. Bila TALK ikut ditekan, beralih ke reset pabrik.
+static void setupEditHoldCheck() {
+  Serial.println("[SETUP] ACTION ditahan saat boot, tahan 3 detik untuk UBAH DATA");
+  const unsigned long start = millis();
+  while (digitalRead(BUTTON_ACTION) == LOW) {
+    if (digitalRead(BUTTON_TALK) == LOW) {
+      setupFactoryResetLoop();
+      return;
+    }
+    const unsigned long elapsed = millis() - start;
+    if (elapsed >= 3000) {
+      setupEditRequested = true;
+      Serial.println("[SETUP] UBAH DATA dipilih (Wi-Fi / API key lewat app)");
+      beginFrame();
+      gfxText(2, 3, "UBAH DATA");
+      drawCenteredText("Lepas tombol", 26, 1);
+      drawCenteredText("lalu buka app ABOT", 38, 1);
+      presentFrame();
+      const unsigned long waitStart = millis();
+      while (digitalRead(BUTTON_ACTION) == LOW && millis() - waitStart < 10000) delay(20);
+      delay(80);  // pantulan tombol
+      return;
+    }
+    setupDrawHold("UBAH DATA", "Tahan ACTION", "Ganti Wi-Fi /", "API key", elapsed, 3000);
+    delay(30);
+  }
+  Serial.println("[SETUP] UBAH DATA dibatalkan (tombol dilepas)");
+  beginFrame();
+  presentFrame();
+}
+
 void setupFactoryResetCheck() {
-  if (digitalRead(BUTTON_TALK) != LOW || digitalRead(BUTTON_ACTION) != LOW) return;
+  const bool talk = digitalRead(BUTTON_TALK) == LOW;
+  const bool action = digitalRead(BUTTON_ACTION) == LOW;
+  if (action && !talk) {
+    setupEditHoldCheck();
+    return;
+  }
+  if (!talk || !action) return;
+  setupFactoryResetLoop();
+}
+
+static void setupFactoryResetLoop() {
   Serial.println("[RESET] TALK+ACTION ditahan saat boot, tahan 10 detik untuk reset pabrik");
   const unsigned long start = millis();
   while (digitalRead(BUTTON_TALK) == LOW && digitalRead(BUTTON_ACTION) == LOW) {

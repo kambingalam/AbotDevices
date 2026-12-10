@@ -3,9 +3,14 @@
 // ---------------------------------------------------------------------------
 // Build flags
 // ---------------------------------------------------------------------------
-#define FW_VERSION "3.58.0"
+#define FW_VERSION "3.59.0"
 // V3.57.0: QR di layar SETUP (maks. ~50 karakter agar muat QR versi 3).
-// Ganti ke link Play Store / link pendek bila aplikasi sudah dirilis.
+// V3.59.0: link pendek yang muat QR versi 1 (21x21) digambar utuh di area
+// biru sehingga tidak terpotong celah kuning-biru dan mudah dipindai:
+//   - huruf BESAR semua (mode alfanumerik QR): maks. 25 karakter,
+//     mis. "HTTPS://S.ID/ABOTDRIVER"
+//   - huruf campuran: maks. 17 karakter, mis. "https://s.id/abot"
+// Link yang lebih panjang tetap jalan dengan tata letak lama (QR besar).
 #define SETUP_APP_URL "https://github.com/kambingalam/AbotFlutter/releases"
 
 // ---------------------------------------------------------------------------

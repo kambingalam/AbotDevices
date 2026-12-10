@@ -109,6 +109,8 @@ void updateButtons() {
 // ===========================================================================
 //  SYSTEM HEALTH
 // ===========================================================================
+static bool wifiParkedForSetup = false;  // V3.59.0
+
 void ensureWiFiConnected() {
   if (millis() - lastWiFiCheck < WIFI_CHECK_INTERVAL_MS) return;
   lastWiFiCheck = millis();
@@ -128,6 +130,18 @@ void ensureWiFiConnected() {
     lastWiFiAttempt = millis();
   }
   if (cfgWifiSsid.length() == 0) return;  // belum diprovisioning
+
+  // V3.59.0: selama pairing SETUP (langkah 1-7) Wi-Fi tidak dicoba. Memindai
+  // AP yang tidak ada membuat radio sibuk sehingga Bluetooth putus-sambung.
+  if (setupHoldsWifi()) {
+    if (!wifiParkedForSetup) {
+      wifiParkedForSetup = true;
+      WiFi.disconnect();
+      Serial.println("[WIFI] Ditahan selama SETUP supaya Bluetooth stabil");
+    }
+    return;
+  }
+  wifiParkedForSetup = false;
 
   // V3.53.0: sebelumnya disconnect+begin tiap 5 s, sehingga asosiasi/DHCP di
   // sinyal lemah tidak pernah sempat selesai. Sekarang jeda 15 s -> 60 s.

@@ -575,8 +575,11 @@ void linkDispatchLine(const String& line) {
   if (!dispatchFromMqtt && !dispatchFromBle && line.startsWith("SETUP")) {
     StateLock lock;
     if (line == "SETUP") setupBegin(true);
-    else if (line == "SETUP SKIP") setupFinish();
-    else Serial.printf("[SETUP] aktif=%d paired=%d perlu=%d ble=%s | SETUP = mulai, SETUP SKIP = lewati\n",
+    else if (line == "SETUP EDIT") {  // V3.59.0: ubah Wi-Fi / API key
+      setupEditRequested = true;
+      setupBegin(true);
+    } else if (line == "SETUP SKIP") setupFinish();
+    else Serial.printf("[SETUP] aktif=%d paired=%d perlu=%d ble=%s | SETUP = mulai, SETUP EDIT = ubah data, SETUP SKIP = lewati\n",
                        (int)setupModeActive, (int)setupPaired, (int)setupNeededNow(), bleDeviceName().c_str());
     return;
   }

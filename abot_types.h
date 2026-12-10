@@ -393,6 +393,8 @@ bool dispatchFromBle = false;            // V3.57.0: pesan sedang diproses dari 
 volatile bool setupModeActive = false;
 volatile bool setupPaired = false;
 bool setupPendingAtBoot = false;
+// V3.59.0: mode UBAH DATA (ganti Wi-Fi / API key tanpa reset pabrik).
+bool setupEditRequested = false;
 unsigned long lastLinkMessageAt = 0;
 unsigned long lastGpsMsgAt = 0;
 unsigned long lastRouteMsgAt = 0;

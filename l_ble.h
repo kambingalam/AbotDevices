@@ -20,6 +20,11 @@ static BLECharacteristic* bleTxChar = nullptr;
 static SemaphoreHandle_t bleMutex = nullptr;
 static volatile bool bleClientConnected = false;
 static String bleRxBuffer;
+// V3.59.0: baris lengkap dari HP diantrekan di sini lalu diproses di loop().
+// Callback stack BLE tidak boleh menunggu StateLock / kerja berat.
+static QueueHandle_t bleRxQueue = nullptr;
+constexpr size_t BLE_RX_QUEUE_LEN = 8;
+constexpr size_t BLE_LINE_MAX = 2048;
 
 class BleServerCallbacks : public BLEServerCallbacks {
   void onConnect(BLEServer*) override {
@@ -28,6 +33,7 @@ class BleServerCallbacks : public BLEServerCallbacks {
   }
   void onDisconnect(BLEServer* server) override {
     bleClientConnected = false;
+    bleRxBuffer = "";
     Serial.println("[BLE] HP terputus");
     // Bisa terpanggil saat bleShutdown() menghancurkan server: jangan sentuh.
     if (bleServer != nullptr && bleServer == server) server->startAdvertising();
@@ -41,38 +47,62 @@ class BleRxCallbacks : public BLECharacteristicCallbacks {
       char c = chunk[i];
       if (c == '\r') continue;
       if (c == '\n') {
-        if (bleRxBuffer.length() > 0) {
-          String line = bleRxBuffer;
-          bleRxBuffer = "";
-          line.trim();
-          if (line.length() > 0) {
-            // BLE bukan jalur tepercaya: SET/CFG hanya boleh kalau token belum
-            // diatur (provisioning pertama) atau HP sudah AUTH.
-            // shortcut: jendela provisioning pertama terbuka bagi siapa pun
-            // dalam jangkauan; tambah konfirmasi tombol kalau perlu.
-            const bool isCfg = line.startsWith("SET ") || line == "CFG?" || line == "CFG CLEAR";
-            // V3.57.0: saat SETUP, SET/CFG lewat BLE hanya setelah pairing dikonfirmasi tombol.
-            if (isCfg && ((cfgAuthToken.length() > 0 && !isAuthorized) || (setupModeActive && !setupPaired))) {
-              linkSend("{\"t\":\"nack\",\"why\":\"unauthorized\"}");
-            } else {
-              dispatchFromMqtt = false;  // BLE bukan MQTT: ota_start boleh
-              dispatchFromBle = true;
-              linkDispatchLine(line);
-              dispatchFromBle = false;
-            }
+        if (bleRxBuffer.length() > 0 && bleRxQueue != nullptr) {
+          String* line = new String(bleRxBuffer);
+          if (xQueueSend(bleRxQueue, &line, 0) != pdTRUE) {
+            delete line;
+            Serial.println("[BLE] antrean penuh, pesan dibuang");
           }
         }
+        bleRxBuffer = "";
         continue;
       }
-      if (bleRxBuffer.length() >= LINK_LINE_MAX) bleRxBuffer = "";
+      if (bleRxBuffer.length() >= BLE_LINE_MAX) bleRxBuffer = "";
       bleRxBuffer += c;
     }
   }
 };
 
+// Jenis pesan untuk log, tanpa isi (sandi / API key tidak boleh tercetak).
+static String bleLineKind(const String& line) {
+  if (line.startsWith("{")) {
+    int k = line.indexOf("\"t\":\"");
+    if (k < 0) return "json";
+    k += 5;
+    const int end = line.indexOf('"', k);
+    return end > k ? line.substring(k, end) : String("json");
+  }
+  const int space = line.indexOf(' ');
+  return space > 0 ? line.substring(0, space) : line.substring(0, 8);
+}
+
+// V3.59.0: dipanggil dari loop() (di luar StateLock; linkDispatchLine
+// mengunci sendiri).
+void bleProcessRx() {
+  if (bleRxQueue == nullptr) return;
+  String* item = nullptr;
+  while (xQueueReceive(bleRxQueue, &item, 0) == pdTRUE) {
+    String line = *item;
+    delete item;
+    line.trim();
+    if (line.length() == 0) continue;
+    Serial.printf("[BLE] RX %s (%u byte)\n", bleLineKind(line).c_str(), (unsigned)line.length());
+    // BLE bukan jalur tepercaya: SET/CFG hanya boleh kalau token belum
+    // diatur (provisioning pertama) atau HP sudah AUTH.
+    const bool isCfg = line.startsWith("SET ") || line == "CFG?" || line == "CFG CLEAR";
+    // V3.57.0: saat SETUP, SET/CFG lewat BLE hanya setelah pairing dikonfirmasi tombol.
+    if (isCfg && ((cfgAuthToken.length() > 0 && !isAuthorized) || (setupModeActive && !setupPaired))) {
+      linkSend("{\"t\":\"nack\",\"why\":\"unauthorized\"}");
+      continue;
+    }
+    dispatchFromMqtt = false;  // BLE bukan MQTT: ota_start boleh
+    dispatchFromBle = true;
+    linkDispatchLine(line);
+    dispatchFromBle = false;
+  }
+}
+
 // Dipanggil dari task mana pun (loop, OTA, callback BLE), jadi TX dikunci mutex.
-// shortcut: notify langsung dari callback BLE; kalau HP sering putus saat
-// perangkat sibuk, pindahkan pengiriman ke antrean yang di-flush di loop().
 void bleSend(const String& json) {
   if (!bleClientConnected || bleTxChar == nullptr || bleMutex == nullptr) return;
   if (xSemaphoreTake(bleMutex, pdMS_TO_TICKS(20)) != pdTRUE) return;
@@ -103,6 +133,7 @@ String bleDeviceName() {
 
 void bleBegin() {
   if (bleMutex == nullptr) bleMutex = xSemaphoreCreateMutex();
+  if (bleRxQueue == nullptr) bleRxQueue = xQueueCreate(BLE_RX_QUEUE_LEN, sizeof(String*));
   bleRxBuffer.reserve(512);
 
   BLEDevice::init(bleDeviceName());

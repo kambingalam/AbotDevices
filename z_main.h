@@ -175,7 +175,7 @@ void setup() {
 
   // V3.57.0: reset pabrik (tahan TALK + ACTION saat menyalakan) dan mode SETUP.
   setupFactoryResetCheck();
-  setupPendingAtBoot = setupNeededNow();
+  setupPendingAtBoot = setupNeededNow() || setupEditRequested;  // V3.59.0: + UBAH DATA
   if (setupPendingAtBoot) {
     Serial.printf("[SETUP] Belum disetel -> mode SETUP setelah intro (Bluetooth %s)\n",
                   bleDeviceName().c_str());
@@ -198,7 +198,8 @@ void setup() {
   }
 
   unsigned long wifiStart = millis();
-  while (cfgWifiSsid.length() > 0 && WiFi.status() != WL_CONNECTED) {
+  // V3.59.0: mode UBAH DATA tidak menunggu Wi-Fi lama (biasanya justru mau diganti).
+  while (cfgWifiSsid.length() > 0 && !setupEditRequested && WiFi.status() != WL_CONNECTED) {
     renderWifiConnecting();
     delay(250);
     if (millis() - wifiStart > 20000) break;
@@ -261,6 +262,7 @@ void loop() {
   linkUpdate();
   mqttUpdate();
   ensureWiFiConnected();
+  bleProcessRx();  // V3.59.0: pesan BLE diproses di loop, bukan di callback
   bleUpdate();
   checkHeapHealth();
   batteryUpdate();

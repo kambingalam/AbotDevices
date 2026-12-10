@@ -1,6 +1,6 @@
 /*
   ============================================================================
-   OJOL ASSISTEN (ABOT) V3.58.0 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
+   OJOL ASSISTEN (ABOT) V3.59.0 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
   ============================================================================
    Fungsi    : Display navigasi + AI companion + voice chat + Music Player
    Target    : ESP32-S3 N16R8 (16 MB flash, OPI PSRAM) + OLED SSD1306 128x64 (I2C)
@@ -13,6 +13,18 @@
                CFG?  |  CFG CLEAR
    Library   : U8g2, FluxGarage RoboEyes, ArduinoJson (v7), PubSubClient,
                ESP32-audioI2S
+
+   V3.59.0 PERUBAHAN (perbaikan hasil uji SETUP, dasar 3.58.0):
+     • QR unduh app: bila SETUP_APP_URL muat QR versi 1, QR digambar utuh di
+       area biru (tidak melintasi celah kuning-biru) dengan zona tenang lebih
+       lebar. Link panjang tetap memakai QR besar, kini sejajar batas modul.
+     • Selama pairing SETUP (langkah 1-7) Wi-Fi tidak dicoba/dipindai supaya
+       radio leluasa untuk Bluetooth; dicoba lagi di langkah 8 (menyambung).
+     • Pesan Bluetooth tidak lagi diproses di dalam callback stack BLE, tetapi
+       diantrekan lalu diproses di loop(). Log baru: [BLE] RX <jenis> (n byte).
+     • Mode UBAH DATA: tahan ACTION saat menyalakan ABOT 3 detik (atau Serial
+       "SETUP EDIT") untuk ganti Wi-Fi / API key lewat app tanpa reset pabrik.
+       Token & topik tetap, langsung ke langkah HUBUNGKAN, TALK = batal.
 
    V3.58.0 PERUBAHAN (alur SETUP 10 langkah + OLED kuning-biru, dasar 3.57.0):
      • Urutan baru: sapaan, kenalan ACTION, kenalan TALK (tes mikrofon tanpa
@@ -314,6 +326,9 @@ void setupOnTalkReleased();
 bool setupOnTalkHold();
 void setupHandleMessage(const char* type, JsonDocument& doc);
 void setupFactoryResetCheck();
+// V3.59.0
+bool setupHoldsWifi();
+void bleProcessRx();
 
 // ===== MODUL KODE: satu .ino utama, modul di-include berurutan =====
 #include "a_ai.h"
