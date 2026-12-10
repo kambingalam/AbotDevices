@@ -388,6 +388,11 @@ bool hpConnected = false;
 // true saat linkDispatchLine dipanggil dari jalur MQTT (bukan Serial).
 // Dipakai untuk menolak ota_start dari MQTT (hanya boleh via Serial).
 bool dispatchFromMqtt = false;
+bool dispatchFromBle = false;            // V3.57.0: pesan sedang diproses dari BLE
+// V3.57.0: mode SETUP pertama kali (m_setup.h)
+volatile bool setupModeActive = false;
+volatile bool setupPaired = false;
+bool setupPendingAtBoot = false;
 unsigned long lastLinkMessageAt = 0;
 unsigned long lastGpsMsgAt = 0;
 unsigned long lastRouteMsgAt = 0;

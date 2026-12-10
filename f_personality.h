@@ -269,7 +269,7 @@ void wakeFromSleep() {
 void updateSleepMode() {
   if (!introductionFinished) return;
   bool safeForSleep =
-    !bootTransitionActive && !listeningActive && !voicePipelineActive && !startupOnboardingActive && !destinationAskActive && !infoModeActive && !tripIntroActive && !companionGenerating && !companionActive && !companionNextMenuActive && !companionNextMenuPending && !conversationActive && systemState != STATE_THINKING && !mapRequested && !hudActive && !arrivalActive && !characterReactionActive && !otaActive && !otaConfirmActive && !musicScreenWanted();
+    !bootTransitionActive && !listeningActive && !voicePipelineActive && !startupOnboardingActive && !destinationAskActive && !infoModeActive && !tripIntroActive && !companionGenerating && !companionActive && !companionNextMenuActive && !companionNextMenuPending && !conversationActive && systemState != STATE_THINKING && !mapRequested && !hudActive && !arrivalActive && !characterReactionActive && !otaActive && !otaConfirmActive && !musicScreenWanted() && !setupModeActive;
   if (!safeForSleep) {
     lastUserActivityMs = millis();
     if (sleepModeActive) wakeFromSleep();

@@ -46,6 +46,11 @@ void updateDisplay() {
     renderOtaConfirm();
     return;
   }
+  // V3.57.0: mode SETUP; saat latihan bicara, wajah dengar/pikir/bicara tetap tampil.
+  if (setupModeActive && !listeningActive && !voicePipelineActive && !ttsActive) {
+    renderSetup();
+    return;
+  }
   if (listeningActive) {
     renderListening();
     return;

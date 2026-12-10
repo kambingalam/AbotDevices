@@ -1,6 +1,6 @@
 /*
   ============================================================================
-   OJOL ASSISTEN (ABOT) V3.56.0 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
+   OJOL ASSISTEN (ABOT) V3.57.0 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
   ============================================================================
    Fungsi    : Display navigasi + AI companion + voice chat + Music Player
    Target    : ESP32-S3 N16R8 (16 MB flash, OPI PSRAM) + OLED SSD1306 128x64 (I2C)
@@ -13,6 +13,19 @@
                CFG?  |  CFG CLEAR
    Library   : U8g2, FluxGarage RoboEyes, ArduinoJson (v7), PubSubClient,
                ESP32-audioI2S
+
+   V3.57.0 PERUBAHAN (mode SETUP pertama kali, dasar 3.56.0):
+     • m_setup.h: bila Wi-Fi/token belum diatur, setelah intro ABOT masuk mode
+       SETUP dan memandu lewat layar: sapaan, QR unduh app, nama Bluetooth,
+       cek kode 6 angka (ACTION = YA), hotspot dari app, cek Wi-Fi/server/AI,
+       latihan tombol ACTION dan TALK, lalu "SIAP!".
+     • Pairing lewat BLE: pair_hello -> pair_code -> konfirmasi tombol ->
+       pair_ok + setup_creds (token & topik acak dibuat otomatis) ->
+       setup_wifi / setup_groq. Pesan setup ditolak lewat MQTT.
+     • Nama Bluetooth unik per unit (ABOT-XXXX dari MAC), bukan ABOT-01.
+     • SET/CFG lewat BLE saat SETUP hanya setelah pairing dikonfirmasi.
+     • Reset pabrik: tahan TALK + ACTION saat menyalakan selama 10 detik.
+     • Serial: SETUP (mulai), SETUP? (status), SETUP SKIP (lewati).
 
    V3.56.0 PERUBAHAN (wajah ABOT v2, dasar 3.55.2):
      • Mesin wajah baru abot_face.h (gaya EMO) menggantikan RoboEyes; nama
@@ -276,6 +289,19 @@ void startOTAUpdate(const String& url, const String& requestId = "",
                     const String& targetVersion = "",
                     const String& expectedSha256 = "");
 void updateDisplay();
+// V3.57.0: mode SETUP
+String bleDeviceName();
+bool setupNeededNow();
+void setupBegin(bool forced);
+void setupFinish();
+void setupUpdate();
+void renderSetup();
+bool setupKeepBle();
+bool setupAllowsVoice();
+void setupHandleButton(bool isAction, bool longPress);
+void setupOnTalkReleased();
+void setupHandleMessage(const char* type, JsonDocument& doc);
+void setupFactoryResetCheck();
 
 // ===== MODUL KODE: satu .ino utama, modul di-include berurutan =====
 #include "a_ai.h"
@@ -290,4 +316,5 @@ void updateDisplay();
 #include "j_ui.h"
 #include "k_commands.h"
 #include "l_ble.h"
+#include "m_setup.h"   // V3.57.0: mode SETUP pertama kali
 #include "z_main.h"

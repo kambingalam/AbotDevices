@@ -19,6 +19,8 @@ void printHelp() {
   Serial.println("  CFG?  |  CFG CLEAR");
   Serial.println("DIAGNOSA (Serial only): TLS? = tes jam + sertifikat + heap | BAT? = baterai + penguat");
   Serial.println("PERFORMA (Serial only): PERF? = fps + RAM | OLEDHZ? / OLEDHZ=800000 = kecepatan I2C OLED");
+  Serial.println("SETUP (Serial only): SETUP = mulai mode setup | SETUP? = status | SETUP SKIP = lewati");
+  Serial.println("RESET PABRIK: tahan TALK + ACTION saat menyalakan ABOT selama 10 detik");
   Serial.println("========================================");
 }
 

@@ -51,11 +51,14 @@ class BleRxCallbacks : public BLECharacteristicCallbacks {
             // shortcut: jendela provisioning pertama terbuka bagi siapa pun
             // dalam jangkauan; tambah konfirmasi tombol kalau perlu.
             const bool isCfg = line.startsWith("SET ") || line == "CFG?" || line == "CFG CLEAR";
-            if (isCfg && cfgAuthToken.length() > 0 && !isAuthorized) {
+            // V3.57.0: saat SETUP, SET/CFG lewat BLE hanya setelah pairing dikonfirmasi tombol.
+            if (isCfg && ((cfgAuthToken.length() > 0 && !isAuthorized) || (setupModeActive && !setupPaired))) {
               linkSend("{\"t\":\"nack\",\"why\":\"unauthorized\"}");
             } else {
               dispatchFromMqtt = false;  // BLE bukan MQTT: ota_start boleh
+              dispatchFromBle = true;
               linkDispatchLine(line);
+              dispatchFromBle = false;
             }
           }
         }
@@ -87,11 +90,22 @@ void bleSend(const String& json) {
   xSemaphoreGive(bleMutex);
 }
 
+// V3.57.0: nama Bluetooth unik per unit, mis. ABOT-3F2A (dua byte terakhir MAC).
+String bleDeviceName() {
+  static char name[12] = "";
+  if (name[0] == 0) {
+    const uint64_t mac = ESP.getEfuseMac();
+    snprintf(name, sizeof(name), "ABOT-%02X%02X", (unsigned)((mac >> 32) & 0xFF),
+             (unsigned)((mac >> 40) & 0xFF));
+  }
+  return String(name);
+}
+
 void bleBegin() {
   if (bleMutex == nullptr) bleMutex = xSemaphoreCreateMutex();
   bleRxBuffer.reserve(512);
 
-  BLEDevice::init("ABOT-01");
+  BLEDevice::init(bleDeviceName());
   bleServer = BLEDevice::createServer();
   bleServer->setCallbacks(new BleServerCallbacks());
 
@@ -114,7 +128,7 @@ void bleBegin() {
   adv->setScanResponse(true);
   BLEDevice::startAdvertising();
 
-  Serial.printf("[BLE] ready, heap=%u\n", (unsigned)ESP.getFreeHeap());
+  Serial.printf("[BLE] ready sebagai %s, heap=%u\n", bleDeviceName().c_str(), (unsigned)ESP.getFreeHeap());
 }
 
 // Lepas stack BLE (Bluedroid makan ~50-60 KB RAM internal, cukup bikin TLS gagal).
@@ -136,9 +150,11 @@ void bleUpdate() {
     bleShutdown();
   }
   if (bleClientConnected) return;
-  if (!wifiConnected && bleServer == nullptr) {
+  // V3.57.0: saat SETUP, BLE tetap hidup sampai pairing & Wi-Fi beres.
+  const bool wantBle = !wifiConnected || setupKeepBle();
+  if (wantBle && bleServer == nullptr) {
     bleBegin();
-  } else if (wifiConnected && bleServer != nullptr) {
+  } else if (!wantBle && bleServer != nullptr) {
     bleShutdown();
   }
 }

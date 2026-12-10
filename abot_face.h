@@ -440,7 +440,7 @@ private:
         for (int i = 0; i < 4; i++) {
           if ((now / 250 + i) % 3 != 0) faceSparkle(spark[i][0], spark[i][1], 3);
         }
-        drawCenteredText("SAMPAI!", 40, 2);
+        drawCenteredText(text.length() ? text : String("SAMPAI!"), 40, 2);
         break;
       }
       case FACE_SCENE_IDLE:

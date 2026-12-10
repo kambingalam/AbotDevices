@@ -571,6 +571,15 @@ void linkDispatchLine(const String& line) {
     batteryPrintDiag();
     return;
   }
+  // V3.57.0: mode SETUP lewat Serial (untuk tes/servis).
+  if (!dispatchFromMqtt && !dispatchFromBle && line.startsWith("SETUP")) {
+    StateLock lock;
+    if (line == "SETUP") setupBegin(true);
+    else if (line == "SETUP SKIP") setupFinish();
+    else Serial.printf("[SETUP] aktif=%d paired=%d perlu=%d ble=%s | SETUP = mulai, SETUP SKIP = lewati\n",
+                       (int)setupModeActive, (int)setupPaired, (int)setupNeededNow(), bleDeviceName().c_str());
+    return;
+  }
   // Provisioning lewat Serial atau BLE (SET/CFG? dirutekan ke cfgHandleLine).
   if (line.startsWith("SET ") || line == "CFG?" || line == "CFG CLEAR") {
     cfgHandleLine(line);
@@ -598,6 +607,16 @@ void linkDispatchLine(const String& line) {
 
   StateLock lock;
   lastLinkMessageAt = millis();
+
+  // V3.57.0: pairing & setup hanya lewat BLE/Serial, tidak lewat MQTT.
+  if (strncmp(t, "pair_", 5) == 0 || strncmp(t, "setup_", 6) == 0) {
+    if (dispatchFromMqtt) {
+      linkSend("{\"t\":\"nack\",\"why\":\"setup_ble_only\"}");
+      return;
+    }
+    setupHandleMessage(t, doc);
+    return;
+  }
 
   if (strcmp(t, "auth") == 0) {
     const char* token = doc["token"] | "";

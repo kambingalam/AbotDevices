@@ -173,6 +173,14 @@ void setup() {
   resetNaturalEyeBehavior();
   Serial.println("[ROBOEYES] OK");
 
+  // V3.57.0: reset pabrik (tahan TALK + ACTION saat menyalakan) dan mode SETUP.
+  setupFactoryResetCheck();
+  setupPendingAtBoot = setupNeededNow();
+  if (setupPendingAtBoot) {
+    Serial.printf("[SETUP] Belum disetel -> mode SETUP setelah intro (Bluetooth %s)\n",
+                  bleDeviceName().c_str());
+  }
+
   audioBegin();
   audioInstallCallbacks();
   linkBegin();
@@ -317,6 +325,7 @@ void loop() {
     updateCompanion();
     updateCompanionNextMenu();
     updateSleepMode();
+    setupUpdate();  // V3.57.0
   }
 
   linkReportStatus();

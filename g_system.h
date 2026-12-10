@@ -49,9 +49,12 @@ void updateButtons() {
         return;
       }
       if (otaActive || otaLaunched) return;
-      if (talkLongTriggered && listeningActive) stopListening();
-      else if (!talkLongTriggered && held < BUTTON_HOLD_MS) {
-        if (companionNextMenuActive) closeCompanionNextMenu();  // V3.55.2: TALK tekan = tutup menu
+      if (talkLongTriggered && listeningActive) {
+        stopListening();
+        if (setupModeActive) setupOnTalkReleased();  // V3.57.0: latihan bicara selesai
+      } else if (!talkLongTriggered && held < BUTTON_HOLD_MS) {
+        if (setupModeActive) setupHandleButton(false, false);       // V3.57.0
+        else if (companionNextMenuActive) closeCompanionNextMenu();  // V3.55.2: TALK tekan = tutup menu
         else startInfoMode();
       }
     }
@@ -59,6 +62,7 @@ void updateButtons() {
 
   if (talkStableState == LOW && !talkLongTriggered && !otaUiLocked() && now - talkPressedAt >= BUTTON_HOLD_MS) {
     talkLongTriggered = true;
+    if (!setupAllowsVoice()) return;  // V3.57.0: saat SETUP, bicara hanya di tahap latihan
     startListening();
     Serial.println(listeningActive ? "[BUTTON TALK] HOLD CONFIRMED (rekam)"
                                    : "[BUTTON TALK] HOLD gagal");
@@ -84,6 +88,10 @@ void updateButtons() {
       }
       if (otaActive || otaLaunched) return;
       if (listeningActive) return;
+      if (setupModeActive) {  // V3.57.0
+        setupHandleButton(true, held >= BUTTON_HOLD_MS);
+        return;
+      }
       if (companionNextMenuActive) {  // V3.55.2: menu 2 tombol
         if (held < BUTTON_HOLD_MS) companionNextMenuStep();
         else companionNextMenuChoose();
@@ -245,7 +253,10 @@ void renderIntroduction() {
       roboEyes.setIdleMode(ON, 2, 1);
       resetNaturalEyeBehavior();
       lastUserActivityMs = millis();
-      if (!startupOnboardingCompleted) {
+      if (setupPendingAtBoot) {  // V3.57.0: barang baru / setelah reset pabrik
+        setupPendingAtBoot = false;
+        setupBegin(false);
+      } else if (!startupOnboardingCompleted) {
         startupOnboardingManual = false;
         startStartupOnboarding();
       } else if (routeReady) {

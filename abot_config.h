@@ -3,7 +3,10 @@
 // ---------------------------------------------------------------------------
 // Build flags
 // ---------------------------------------------------------------------------
-#define FW_VERSION "3.56.0"
+#define FW_VERSION "3.57.0"
+// V3.57.0: QR di layar SETUP (maks. ~50 karakter agar muat QR versi 3).
+// Ganti ke link Play Store / link pendek bila aplikasi sudah dirilis.
+#define SETUP_APP_URL "https://github.com/kambingalam/AbotFlutter/releases"
 
 // ---------------------------------------------------------------------------
 // Peta pin hardware (V3.54.0)
