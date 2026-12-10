@@ -317,6 +317,16 @@ void setupFinish() {
   setupEditMode = false;
   wifiForceReconnect = true;  // V3.59.0: Wi-Fi yang ditahan selama SETUP langsung dicoba
   startupOnboardingCompleted = true;
+  // V3.60.0: layar lain yang sempat diminta selama SETUP tidak boleh muncul
+  // setelah SIAP! (animasi boot tertunda tampak seperti restart).
+  bootTransitionActive = false;
+  wakeIntroStage = WAKE_FINISHED;
+  introductionFinished = true;
+  startupOnboardingActive = false;
+  infoModeActive = false;
+  companionActive = false;
+  companionNextMenuActive = false;
+  companionNextMenuPending = false;
   setCharacterEmotion(CHARACTER_DEFAULT);
   resetNaturalEyeBehavior();
   lastUserActivityMs = millis();

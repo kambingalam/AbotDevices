@@ -170,7 +170,8 @@ static String buildSystemPrompt(const String& extra) {
        "1-3 kalimat (cerita boleh sampai 5 kalimat).\n"
        "show: tampilan layar OLED, salah satu: none, map (peta rute), clock (jam), "
        "weather (cuaca), quiz, trivia, humor, story, music (putar lagu), "
-       "usage (cara pakai), intro (animasi perkenalan), card (teks bebas di layar).\n"
+       "usage (cara pakai), intro (HANYA bila pengguna jelas minta animasi perkenalan diputar ulang; "
+       "sapaan biasa seperti halo pakai none), card (teks bebas di layar).\n"
        "title: judul pendek huruf kapital maksimal 14 karakter, untuk card.\n"
        "card: teks di layar untuk show quiz, trivia, humor, story, atau card. "
        "ASCII saja tanpa emoji, maksimal 220 karakter. Boleh dikosongkan kalau sama dengan say.\n"
@@ -562,6 +563,17 @@ static void voiceApply(const VoiceAct& act) {
   const String body = act.card.length() ? act.card : act.say;
   voiceTextActive = (s == "none" || act.more);
 
+  // V3.60.0: selama mode SETUP (tes bicara langkah 9) jawaban AI hanya
+  // dibacakan + subtitle. Perintah tampilan (intro, jam, kartu, dll.) tidak
+  // dijalankan: sebelumnya "Halo ABOT!" dibalas show=intro sehingga animasi
+  // boot diputar ulang dan ABOT tampak restart setelah SETUP selesai.
+  if (setupModeActive) {
+    if (s.length() && s != "none") Serial.printf("[SETUP] show=%s diabaikan selama SETUP\n", s.c_str());
+    voiceTextActive = true;
+    setCharacterEmotion(moodFromString(act.mood));
+    return;
+  }
+
   if (quizWaitingAnswer && act.verdict.length() > 0) {
     if (act.verdict == "correct") handleQuizAnswer('J');
     else if (act.verdict == "wrong") handleQuizAnswer('K');
@@ -575,8 +587,13 @@ static void voiceApply(const VoiceAct& act) {
     voiceClearScreens();
     musicPostFromAct(act.music, act.query, act.genre);
   } else if (s == "usage") handleCommand('U');
-  else if (s == "intro") voiceShowIntro();
-  else if (s == "quiz") voiceShowCard(COMPANION_QUIZ, "", body);
+  else if (s == "intro") {
+    // V3.60.0: dari AI cukup wajah menyapa + subtitle, bukan layar logo
+    // penuh (terlihat seperti restart). Animasi penuh tetap ada lewat
+    // perintah suara "putar intro".
+    voiceTextActive = true;
+    triggerCharacterReaction(CHARACTER_HAPPY);
+  } else if (s == "quiz") voiceShowCard(COMPANION_QUIZ, "", body);
   else if (s == "trivia") voiceShowCard(COMPANION_TRIVIA, "", body);
   else if (s == "humor") voiceShowCard(COMPANION_HUMOR, "", body);
   else if (s == "story") voiceShowCard(COMPANION_STORY, "", body);
@@ -786,7 +803,8 @@ static bool voiceLocalCommand(String t, String& say, bool allowContent) {
 
   // --- Intro ---
   static const char* const INTRO_ALLOWED[] = { "intro", "ulang", "ulangi", "mulai", "lagi", "putar", "tampilkan" };
-  if (hasPhrase(n, "intro") && onlyWordsWithFiller(n, INTRO_ALLOWED, ARRAY_LEN(INTRO_ALLOWED))) {
+  if (!setupModeActive && hasPhrase(n, "intro") &&
+      onlyWordsWithFiller(n, INTRO_ALLOWED, ARRAY_LEN(INTRO_ALLOWED))) {
     voiceShowIntro();
     say = "Oke, kita mulai dari awal.";
     return true;

@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 // Build flags
 // ---------------------------------------------------------------------------
-#define FW_VERSION "3.59.0"
+#define FW_VERSION "3.60.0"
 // V3.57.0: QR di layar SETUP (maks. ~50 karakter agar muat QR versi 3).
 // V3.59.0: link pendek yang muat QR versi 1 (21x21) digambar utuh di area
 // biru sehingga tidak terpotong celah kuning-biru dan mudah dipindai:

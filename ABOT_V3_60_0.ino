@@ -1,6 +1,6 @@
 /*
   ============================================================================
-   OJOL ASSISTEN (ABOT) V3.59.0 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
+   OJOL ASSISTEN (ABOT) V3.60.0 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
   ============================================================================
    Fungsi    : Display navigasi + AI companion + voice chat + Music Player
    Target    : ESP32-S3 N16R8 (16 MB flash, OPI PSRAM) + OLED SSD1306 128x64 (I2C)
@@ -13,6 +13,17 @@
                CFG?  |  CFG CLEAR
    Library   : U8g2, FluxGarage RoboEyes, ArduinoJson (v7), PubSubClient,
                ESP32-audioI2S
+
+   V3.60.0 PERUBAHAN (perbaikan bug, dasar 3.59.0):
+     • Bug: setelah SETUP selesai ABOT tampak restart dan menampilkan gambar
+       "ABOT SIAP MENEMANI". Penyebab: di tes bicara (langkah 9) jawaban AI
+       untuk "Halo ABOT!" berisi show=intro sehingga animasi boot diputar ulang
+       dan tertunda sampai SETUP selesai.
+     • Selama SETUP, perintah tampilan dari AI diabaikan (hanya suara + subtitle).
+     • show=intro dari AI di mode normal = wajah menyapa, bukan layar logo
+       penuh; animasi penuh tetap lewat perintah suara "putar intro".
+     • setupFinish() menuntaskan intro/boot/onboarding yang tertunda.
+     • Prompt AI: intro hanya bila pengguna jelas memintanya.
 
    V3.59.0 PERUBAHAN (perbaikan hasil uji SETUP, dasar 3.58.0):
      • QR unduh app: bila SETUP_APP_URL muat QR versi 1, QR digambar utuh di
