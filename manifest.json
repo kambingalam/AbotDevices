@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "device": "abot-esp32s3",
-  "version": "3.57.0",
+  "version": "3.58.0",
   "min_version": "3.51.0",
-  "url": "https://github.com/kambingalam/AbotDevices/releases/download/V3_57_0/ABOT_V3_57_0.ino.bin",
-  "size": 2501200,
-  "sha256": "3fb9ff7f8778ec861a580b73a4c74169de83c8ca45d3b745e94f05542a569f32",
+  "url": "https://github.com/kambingalam/AbotDevices/releases/download/V3_58_0/ABOT_V3_58_0.ino.bin",
+  "size": 2507600,
+  "sha256": "6bc5192647b60f323693f3e6c9998cbc16b9d2007b8719944350d19dd43ceaa6",
   "min_battery": 30,
   "released": "2026-12-10",
   "notes": [
-    "Mode SETUP pertama kali: ABOT memandu setup lewat layar tanpa laptop",
-    "Pairing Bluetooth dengan kode 6 angka dan konfirmasi tombol ACTION",
-    "Nama Bluetooth unik per unit (ABOT-XXXX); token dan topik dibuat otomatis",
-    "Reset pabrik: tahan TALK + ACTION saat menyalakan selama 10 detik"
+    "Alur SETUP 10 langkah: kenalan tombol dulu, lalu unduh app, hubungkan, isi data di HP",
+    "Latihan tombol TALK tanpa internet (tes mikrofon)",
+    "Tampilan SETUP menyesuaikan OLED kuning-biru",
+    "Data Wi-Fi dan API key dari aplikasi ditampilkan bertahap di layar ABOT"
   ]
 }
