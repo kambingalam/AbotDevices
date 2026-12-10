@@ -1,6 +1,6 @@
 /*
   ============================================================================
-   OJOL ASSISTEN (ABOT) V3.57.0 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
+   OJOL ASSISTEN (ABOT) V3.58.0 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
   ============================================================================
    Fungsi    : Display navigasi + AI companion + voice chat + Music Player
    Target    : ESP32-S3 N16R8 (16 MB flash, OPI PSRAM) + OLED SSD1306 128x64 (I2C)
@@ -13,6 +13,17 @@
                CFG?  |  CFG CLEAR
    Library   : U8g2, FluxGarage RoboEyes, ArduinoJson (v7), PubSubClient,
                ESP32-audioI2S
+
+   V3.58.0 PERUBAHAN (alur SETUP 10 langkah + OLED kuning-biru, dasar 3.57.0):
+     • Urutan baru: sapaan, kenalan ACTION, kenalan TALK (tes mikrofon tanpa
+       internet), QR unduh app di GitHub (ACTION = OK), hubungkan BLE, cek kode,
+       isi Wi-Fi/sandi/API key di HP, menyambung, tes bicara AI, SIAP!
+     • Tata letak untuk OLED dua warna: 16 baris atas (kuning) = judul + n/10,
+       48 baris bawah (biru) = isi; mata SETUP seluruhnya di area biru.
+     • audioStartMicTest(): rekam untuk mengukur level suara tanpa STT.
+     • Protokol: setup_status data/wifi & groq/ok sebagai progres ke app;
+       pesan baru setup_go (mulai menyambung; otomatis bila Wi-Fi + key ada);
+       setup_state kini menyertakan nomor langkah.
 
    V3.57.0 PERUBAHAN (mode SETUP pertama kali, dasar 3.56.0):
      • m_setup.h: bila Wi-Fi/token belum diatur, setelah intro ABOT masuk mode
@@ -300,6 +311,7 @@ bool setupKeepBle();
 bool setupAllowsVoice();
 void setupHandleButton(bool isAction, bool longPress);
 void setupOnTalkReleased();
+bool setupOnTalkHold();
 void setupHandleMessage(const char* type, JsonDocument& doc);
 void setupFactoryResetCheck();
 

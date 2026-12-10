@@ -56,6 +56,9 @@ volatile bool audioMicReady = false;
 volatile int audioPending = 0;
 volatile bool audioRecording = false;
 volatile int audioMicBars = 0;
+// V3.58.0: tes mikrofon saat SETUP (rekam tanpa dikirim ke STT)
+volatile bool audioMicTestOnly = false;
+volatile int audioLastPeak = 0;
 
 int volumeLevel = 3;
 int volumeBeforeMute = 3;
@@ -377,6 +380,12 @@ static inline void audioPendingDone() {
 
 static void audioReportRecordingStats(bool emptyResult) {
   audioMicBars = 0;
+  audioLastPeak = emptyResult ? 0 : recPeak;
+  if (audioMicTestOnly) {  // V3.58.0: latihan TALK saat SETUP, tidak ke STT
+    audioMicTestOnly = false;
+    Serial.printf("[AUDIO] tes mikrofon selesai: peak %d\n", (int)audioLastPeak);
+    return;
+  }
   if (emptyResult || recLength == 0) {
     Serial.println("[VOICE] rekaman kosong, tidak diproses");
     return;
@@ -495,8 +504,16 @@ static bool audioEnqueue(uint8_t type, uint8_t arg) {
 
 void audioStartRecording() {
   if (!audioMicReady) return;
+  audioMicTestOnly = false;
   audioMicBars = 0;
   audioEnqueue(ACMD_REC_START, 0);
+}
+
+// V3.58.0: rekam hanya untuk mengukur level suara (latihan TALK tanpa internet).
+void audioStartMicTest() {
+  if (!audioMicReady) return;
+  audioStartRecording();
+  audioMicTestOnly = true;
 }
 
 void audioStopRecording() {

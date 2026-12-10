@@ -4,25 +4,34 @@
 #include <esp_random.h>
 #include <qrcode.h>  // esp_qrcode (ESP-IDF), sudah ikut core arduino-esp32 3.x
 // ===========================================================================
-//  V3.57.0: MODE SETUP PERTAMA KALI (tanpa laptop / Serial)
+//  MODE SETUP PERTAMA KALI (V3.57.0, alur & tampilan baru V3.58.0)
 //
 //  Aktif otomatis saat Wi-Fi atau token belum diatur (barang baru / setelah
-//  reset pabrik), atau dipaksa lewat Serial "SETUP". Pengguna cukup memakai
-//  aplikasi ABOT Driver di HP; ABOT memandu lewat layar.
+//  reset pabrik), atau dipaksa lewat Serial "SETUP".
+//
+//  Urutan 10 langkah (OLED dua warna: 16 baris atas kuning = judul + n/10,
+//  48 baris bawah biru = isi):
+//    1 Sapaan  2 Kenalan ACTION  3 Kenalan TALK (tes mikrofon, tanpa internet)
+//    4 QR unduh app (GitHub)  5 Hubungkan (nama BLE)  6 Cek kode (ACTION = YA)
+//    7 Isi data di HP (Wi-Fi, sandi, API key)  8 Menyambung (Wi-Fi/server/AI)
+//    9 Tes bicara dengan AI  10 SIAP!
 //
 //  Protokol (JSON per baris lewat BLE UART; Serial juga boleh untuk tes,
 //  MQTT DITOLAK):
 //    HP  -> {"t":"pair_hello","phone":"Infinix Hot 40"}
-//    ABOT-> {"t":"pair_code","code":"482913","dev":"ABOT-3F2A","fw":"3.57.0"}
+//    ABOT-> {"t":"pair_code","code":"482913","dev":"ABOT-3F2A","fw":"3.58.0"}
 //           (kode juga tampil di OLED; pengguna menekan ACTION bila sama)
 //    ABOT-> {"t":"pair_ok"} lalu
 //           {"t":"setup_creds","token":"..","topic":"abot/..","host":"..","port":8883,"dev":".."}
 //           atau {"t":"pair_reject"} bila TALK ditekan / waktu habis
 //    HP  -> {"t":"setup_wifi","ssid":"Hotspot Imam","pass":"rahasia123"}
-//    HP  -> {"t":"setup_groq","key":"gsk_..."}          (opsional, mode lanjutan)
-//    HP  -> {"t":"setup_state"}                          (tanya tahap sekarang)
+//    ABOT-> {"t":"setup_status","step":"data","state":"wifi"}
+//    HP  -> {"t":"setup_groq","key":"gsk_..."}             (boleh dilewati)
+//    ABOT-> {"t":"setup_status","step":"groq","state":"ok"}
+//    HP  -> {"t":"setup_go"}       mulai menyambung (otomatis bila Wi-Fi + key sudah ada)
+//    HP  -> {"t":"setup_state"}    tanya tahap sekarang
 //    ABOT-> {"t":"setup_status","step":"wifi|server|ai","state":"connecting|ok|fail|skip"}
-//    ABOT-> {"t":"setup_state","stage":"..","paired":0/1,"dev":".."}
+//    ABOT-> {"t":"setup_state","stage":"..","step":1..10,"paired":0/1,"dev":".."}
 //  Setelah Wi-Fi tersambung, aplikasi memutus BLE, menyambung MQTT dengan
 //  token & topik tadi, lalu mengirim auth seperti biasa. auth_ok = server siap.
 //
@@ -31,12 +40,15 @@
 
 enum SetupStage : uint8_t {
   SETUP_GREET,
+  SETUP_LEARN_ACTION,
+  SETUP_LEARN_TALK,
+  SETUP_LEARN_TALK_OK,
   SETUP_APP,
+  SETUP_PAIR,
   SETUP_CONFIRM,
-  SETUP_WIFI_WAIT,
+  SETUP_DATA_WAIT,
   SETUP_CONNECT,
   SETUP_WIFI_FAIL,
-  SETUP_TRAIN_ACTION,
   SETUP_TRAIN_TALK,
   SETUP_TRAIN_REPLY,
   SETUP_DONE
@@ -45,6 +57,7 @@ enum SetupStage : uint8_t {
 enum SetupStepState : uint8_t { STEP_RUN, STEP_OK, STEP_FAIL, STEP_SKIP };
 
 constexpr int SETUP_QR_MAX = 29;  // QR versi 3 = 29x29 modul, x2 = 58 px
+constexpr int SETUP_MIC_HEARD_PEAK = 2500;
 static uint8_t setupQrBits[(SETUP_QR_MAX * SETUP_QR_MAX + 7) / 8];
 static int setupQrSize = 0;
 
@@ -53,8 +66,14 @@ static unsigned long setupStageAt = 0;
 static char setupCode[7] = "";
 static String setupPhone;
 static bool setupSessionBle = false;
-static bool setupShowQr = true;
-static unsigned long setupToggleAt = 0;
+static bool setupGotWifi = false;
+static bool setupGotGroq = false;
+static bool setupMicTest = false;
+static bool setupMicJudging = false;
+static bool setupMicRetry = false;
+static int setupMicMaxBars = 0;
+static unsigned long setupMicStopAt = 0;
+static unsigned long setupFlashUntil = 0;
 static unsigned long setupConnectAt = 0;
 static unsigned long setupWifiOkAt = 0;
 static unsigned long setupAiAt = 0;
@@ -65,22 +84,44 @@ static SetupStepState setupAiState = STEP_RUN;
 static const char* setupStageName(SetupStage s) {
   switch (s) {
     case SETUP_GREET: return "greet";
+    case SETUP_LEARN_ACTION: return "learn_action";
+    case SETUP_LEARN_TALK: return "learn_talk";
+    case SETUP_LEARN_TALK_OK: return "learn_talk_ok";
     case SETUP_APP: return "app";
+    case SETUP_PAIR: return "pair";
     case SETUP_CONFIRM: return "confirm";
-    case SETUP_WIFI_WAIT: return "wifi_wait";
+    case SETUP_DATA_WAIT: return "data_wait";
     case SETUP_CONNECT: return "connect";
     case SETUP_WIFI_FAIL: return "wifi_fail";
-    case SETUP_TRAIN_ACTION: return "train_action";
     case SETUP_TRAIN_TALK: return "train_talk";
     case SETUP_TRAIN_REPLY: return "train_reply";
     default: return "done";
   }
 }
 
+// Nomor langkah 1..10 yang tampil di pita kuning.
+static int setupStepNumber(SetupStage s) {
+  switch (s) {
+    case SETUP_GREET: return 1;
+    case SETUP_LEARN_ACTION: return 2;
+    case SETUP_LEARN_TALK:
+    case SETUP_LEARN_TALK_OK: return 3;
+    case SETUP_APP: return 4;
+    case SETUP_PAIR: return 5;
+    case SETUP_CONFIRM: return 6;
+    case SETUP_DATA_WAIT: return 7;
+    case SETUP_CONNECT:
+    case SETUP_WIFI_FAIL: return 8;
+    case SETUP_TRAIN_TALK:
+    case SETUP_TRAIN_REPLY: return 9;
+    default: return 10;
+  }
+}
+
 static void setupGoto(SetupStage stage) {
   setupStage = stage;
   setupStageAt = millis();
-  Serial.printf("[SETUP] tahap: %s\n", setupStageName(stage));
+  Serial.printf("[SETUP] langkah %d: %s\n", setupStepNumber(stage), setupStageName(stage));
 }
 
 // ---------------------------------------------------------------------------
@@ -103,13 +144,15 @@ static void setupSendStatus(const char* step, const char* state) {
 
 static void setupSendState() {
   String s = String("{\"t\":\"setup_state\",\"stage\":\"") + setupStageName(setupStage) +
-             "\",\"paired\":" + (setupPaired ? "1" : "0") + ",\"dev\":\"" + bleDeviceName() +
+             "\",\"step\":" + setupStepNumber(setupStage) +
+             ",\"paired\":" + (setupPaired ? "1" : "0") + ",\"dev\":\"" + bleDeviceName() +
              "\",\"fw\":\"" FW_VERSION "\"}";
   setupSend(s);
 }
 
 // ---------------------------------------------------------------------------
 //  QR code ke halaman unduh aplikasi (dibuat sekali saat SETUP dimulai)
+//  dan kredensial otomatis (token & topik acak).
 // ---------------------------------------------------------------------------
 static void setupQrCapture(esp_qrcode_handle_t qr) {
   const int n = esp_qrcode_get_size(qr);
@@ -216,8 +259,12 @@ void setupBegin(bool forced) {
   setupSessionBle = false;
   setupPhone = "";
   setupCode[0] = 0;
-  setupShowQr = true;
-  setupToggleAt = millis();
+  setupGotWifi = false;
+  setupGotGroq = false;
+  setupMicTest = false;
+  setupMicJudging = false;
+  setupMicRetry = false;
+  setupFlashUntil = 0;
   setupWifiState = STEP_RUN;
   setupServerState = STEP_RUN;
   setupAiState = STEP_RUN;
@@ -241,6 +288,8 @@ void setupBegin(bool forced) {
 
 void setupFinish() {
   if (!setupModeActive) return;
+  if (setupMicTest) audioStopRecording();
+  setupMicTest = false;
   setupModeActive = false;
   setupPaired = false;
   startupOnboardingCompleted = true;
@@ -254,7 +303,7 @@ void setupFinish() {
 // BLE tetap menyala selama pairing & sampai Wi-Fi tersambung.
 bool setupKeepBle() {
   if (!setupModeActive) return false;
-  if (setupStage >= SETUP_TRAIN_ACTION) return false;
+  if (setupStage >= SETUP_TRAIN_TALK) return false;
   if (setupStage == SETUP_CONNECT && setupWifiState == STEP_OK) return false;
   return true;
 }
@@ -264,8 +313,43 @@ bool setupAllowsVoice() {
 }
 
 // ---------------------------------------------------------------------------
+//  Tombol TALK ditahan / dilepas (dipanggil updateButtons dengan StateLock)
+// ---------------------------------------------------------------------------
+// true = tahanan TALK sudah ditangani SETUP (tes mikrofon / diabaikan);
+// false = lanjutkan rekam suara normal (hanya di langkah 9).
+bool setupOnTalkHold() {
+  if (!setupModeActive) return false;
+  if (setupStage == SETUP_TRAIN_TALK) return false;
+  if (setupStage == SETUP_LEARN_TALK && audioMicReady && !setupMicJudging) {
+    setupMicTest = true;
+    setupMicRetry = false;
+    setupMicMaxBars = 0;
+    audioStartMicTest();
+    Serial.println("[SETUP] tes mikrofon: merekam (tidak dikirim ke internet)");
+  }
+  return true;
+}
+
+void setupOnTalkReleased() {
+  if (!setupModeActive) return;
+  if (setupMicTest) {
+    setupMicTest = false;
+    setupMicJudging = true;
+    setupMicStopAt = millis();
+    audioStopRecording();
+    return;
+  }
+  if (setupStage == SETUP_TRAIN_TALK) setupGoto(SETUP_TRAIN_REPLY);
+}
+
+// ---------------------------------------------------------------------------
 //  Pesan dari HP (dipanggil linkDispatchLine dengan StateLock)
 // ---------------------------------------------------------------------------
+static void setupMaybeGo() {
+  // Wi-Fi + API key sudah lengkap -> langsung menyambung.
+  if (setupStage == SETUP_DATA_WAIT && setupGotWifi && setupGotGroq) setupStartConnect();
+}
+
 void setupHandleMessage(const char* type, JsonDocument& doc) {
   if (!setupModeActive) {
     setupSend("{\"t\":\"nack\",\"why\":\"not_in_setup\"}");
@@ -282,10 +366,14 @@ void setupHandleMessage(const char* type, JsonDocument& doc) {
       setupSend("{\"t\":\"nack\",\"why\":\"busy\"}");
       return;
     }
+    if (setupMicTest) {
+      setupMicTest = false;
+      audioStopRecording();
+    }
     String phone = stripNonAscii(String((const char*)(doc["phone"] | "HP")));
     phone.trim();
     if (phone.length() == 0) phone = "HP";
-    if (phone.length() > 20) phone = phone.substring(0, 20);
+    if (phone.length() > 17) phone = phone.substring(0, 17);
     setupPhone = phone;
     setupSessionBle = dispatchFromBle;
     setupPaired = false;
@@ -317,8 +405,12 @@ void setupHandleMessage(const char* type, JsonDocument& doc) {
     p.end();
     cfgWifiSsid = ssid;
     cfgWifiPass = pass;
+    setupGotWifi = true;
     Serial.printf("[SETUP] Wi-Fi diterima: %s\n", ssid.c_str());
-    setupStartConnect();
+    setupSendStatus("data", "wifi");
+    // Saat gagal / sedang menyambung, Wi-Fi baru langsung dicoba.
+    if (setupStage == SETUP_WIFI_FAIL || setupStage == SETUP_CONNECT) setupStartConnect();
+    else setupMaybeGo();
     return;
   }
 
@@ -334,7 +426,18 @@ void setupHandleMessage(const char* type, JsonDocument& doc) {
     p.end();
     cfgGroqKey = key;
     modelChecked = false;
+    setupGotGroq = true;
     setupSendStatus("groq", "ok");
+    setupMaybeGo();
+    return;
+  }
+
+  if (strcmp(type, "setup_go") == 0) {
+    if (!setupGotWifi && cfgWifiSsid.length() == 0) {
+      setupSend("{\"t\":\"nack\",\"why\":\"no_wifi\"}");
+      return;
+    }
+    if (setupStage == SETUP_DATA_WAIT || setupStage == SETUP_WIFI_FAIL) setupStartConnect();
     return;
   }
 
@@ -342,19 +445,29 @@ void setupHandleMessage(const char* type, JsonDocument& doc) {
 }
 
 // ---------------------------------------------------------------------------
-//  Tombol (dipanggil updateButtons dengan StateLock)
+//  Tombol tekan singkat / ACTION ditahan (dipanggil updateButtons dengan StateLock)
 // ---------------------------------------------------------------------------
 void setupHandleButton(bool isAction, bool longPress) {
+  (void)longPress;
   markUserActivity();
   switch (setupStage) {
     case SETUP_GREET:
+      setupGoto(SETUP_LEARN_ACTION);
+      break;
+    case SETUP_LEARN_ACTION:
+      if (isAction) {
+        setupFlashUntil = millis() + 1500;  // "Bagus!" di pita kuning
+        setupGoto(SETUP_LEARN_TALK);
+      }
+      break;
+    case SETUP_LEARN_TALK_OK:
       setupGoto(SETUP_APP);
       break;
     case SETUP_APP:
-      if (isAction && !longPress) {
-        setupShowQr = !setupShowQr;
-        setupToggleAt = millis();
-      }
+      if (isAction) setupGoto(SETUP_PAIR);
+      break;
+    case SETUP_PAIR:
+      if (isAction) setupGoto(SETUP_APP);  // lihat QR lagi
       break;
     case SETUP_CONFIRM:
       if (isAction) {
@@ -363,21 +476,15 @@ void setupHandleButton(bool isAction, bool longPress) {
         setupSend("{\"t\":\"pair_ok\"}");
         setupSendCreds();
         abotLog("INFO", "SETUP: HP %s dipasangkan", setupPhone.c_str());
-        setupGoto(SETUP_WIFI_WAIT);
+        setupGoto(SETUP_DATA_WAIT);
       } else {
         setupSend("{\"t\":\"pair_reject\"}");
         setupPhone = "";
-        setupGoto(SETUP_APP);
+        setupGoto(SETUP_PAIR);
       }
       break;
     case SETUP_WIFI_FAIL:
       if (!isAction) setupStartConnect();
-      break;
-    case SETUP_TRAIN_ACTION:
-      if (isAction) {
-        if (cfgGroqKey.length() > 0 && WiFi.status() == WL_CONNECTED) setupGoto(SETUP_TRAIN_TALK);
-        else setupGoto(SETUP_DONE);
-      }
       break;
     case SETUP_DONE:
       setupFinish();
@@ -385,11 +492,6 @@ void setupHandleButton(bool isAction, bool longPress) {
     default:
       break;
   }
-}
-
-// TALK ditahan lalu dilepas saat latihan bicara.
-void setupOnTalkReleased() {
-  if (setupModeActive && setupStage == SETUP_TRAIN_TALK) setupGoto(SETUP_TRAIN_REPLY);
 }
 
 // ---------------------------------------------------------------------------
@@ -403,25 +505,34 @@ void setupUpdate() {
 
   switch (setupStage) {
     case SETUP_GREET:
-      if (elapsed > 5000) setupGoto(SETUP_APP);
+      if (elapsed > 5000) setupGoto(SETUP_LEARN_ACTION);
       break;
-    case SETUP_APP:
-      if (now - setupToggleAt > 7000) {
-        setupShowQr = !setupShowQr;
-        setupToggleAt = now;
+    case SETUP_LEARN_TALK:
+      if (setupMicTest) {
+        if ((int)audioMicBars > setupMicMaxBars) setupMicMaxBars = (int)audioMicBars;
+      } else if (setupMicJudging && !audioRecording && now - setupMicStopAt > 300) {
+        setupMicJudging = false;
+        const bool heard = audioLastPeak >= SETUP_MIC_HEARD_PEAK || setupMicMaxBars >= 3;
+        Serial.printf("[SETUP] tes mikrofon: peak %d, bar maks %d -> %s\n", (int)audioLastPeak,
+                      setupMicMaxBars, heard ? "terdengar" : "belum terdengar");
+        if (heard) setupGoto(SETUP_LEARN_TALK_OK);
+        else setupMicRetry = true;
       }
+      break;
+    case SETUP_LEARN_TALK_OK:
+      if (elapsed > 2800) setupGoto(SETUP_APP);
       break;
     case SETUP_CONFIRM:
       if (bleLost || elapsed > 60000) {
         if (!bleLost) setupSend("{\"t\":\"pair_reject\",\"why\":\"timeout\"}");
         setupPhone = "";
-        setupGoto(SETUP_APP);
+        setupGoto(SETUP_PAIR);
       }
       break;
-    case SETUP_WIFI_WAIT:
-      if (bleLost || elapsed > 300000UL) {
+    case SETUP_DATA_WAIT:
+      if (bleLost || elapsed > 600000UL) {
         setupPaired = false;
-        setupGoto(SETUP_APP);
+        setupGoto(SETUP_PAIR);
       }
       break;
     case SETUP_CONNECT:
@@ -448,7 +559,8 @@ void setupUpdate() {
         setupAiAt = now;
         setupSendStatus("ai", setupAiState == STEP_OK ? "ok" : "skip");
       } else if (now - setupAiAt > 1800) {
-        setupGoto(SETUP_TRAIN_ACTION);
+        if (setupAiState == STEP_OK && WiFi.status() == WL_CONNECTED) setupGoto(SETUP_TRAIN_TALK);
+        else setupGoto(SETUP_DONE);
       }
       break;
     case SETUP_TRAIN_TALK:
@@ -468,54 +580,31 @@ void setupUpdate() {
 }
 
 // ---------------------------------------------------------------------------
-//  Gambar
+//  Gambar (OLED dua warna: y 0-15 kuning, y 16-63 biru)
 // ---------------------------------------------------------------------------
-static void setupHeader(const char* text, int doneDots) {
-  gfxText(2, 0, text);
-  gfxLine(0, 10, 127, 10);
-  for (int i = 0; i < 4; i++) {
-    const int x = 100 + i * 7;
-    if (i < doneDots) gfxFillRect(x, 2, 5, 5);
-    else gfxFrame(x, 2, 5, 5);
-  }
+static void setupHeader(const String& title, int step) {
+  gfxText(2, 3, title);
+  const String s = String(step) + "/10";
+  gfxText(126 - gfxTextWidth(s), 3, s);
 }
 
-static void setupFooter(const String& msg, bool inverted) {
-  const int x = (SCREEN_WIDTH - gfxTextWidth(msg)) / 2;
-  if (inverted) {
-    gfxFillRect(0, 53, 128, 11);
-    gfxText(x, 54, msg, 1, COLOR_BLACK);
-  } else {
-    gfxText(x, 54, msg);
-  }
+static void setupFooterInv(const String& msg, int x = 0, int w = 128) {
+  gfxFillRect(x, 53, w, 11);
+  gfxText(x + (w - gfxTextWidth(msg)) / 2, 54, msg, 1, COLOR_BLACK);
 }
 
 static void setupBtIcon(int x, int y) {
-  gfxLine(x + 3, y, x + 3, y + 11);
+  gfxLine(x + 3, y, x + 3, y + 9);
   gfxLine(x + 3, y, x + 6, y + 3);
-  gfxLine(x + 6, y + 3, x, y + 8);
-  gfxLine(x + 3, y + 11, x + 6, y + 8);
-  gfxLine(x + 6, y + 8, x, y + 3);
+  gfxLine(x + 6, y + 3, x, y + 7);
+  gfxLine(x + 3, y + 9, x + 6, y + 6);
+  gfxLine(x + 6, y + 6, x, y + 2);
 }
 
 static void setupPhoneIcon(int x, int y) {
   gfxRoundFrame(x, y, 16, 28, 3);
   gfxFillRect(x + 2, y + 3, 12, 19);
   gfxFillRect(x + 6, y + 24, 4, 1);
-}
-
-// Busur sinyal Wi-Fi (sudut 225..315 derajat), tebal 2 px.
-static void setupWifiArcs(int cx, int cy, int level) {
-  gfxFillCircle(cx, cy, 1);
-  for (int k = 1; k <= 3 && k <= level; k++) {
-    const int r = 3 + k * 4;
-    for (int a = 225; a <= 315; a += 4) {
-      const float rad = a * DEG_TO_RAD;
-      const int px = cx + (int)lroundf(cosf(rad) * r);
-      const int py = cy + (int)lroundf(sinf(rad) * r);
-      gfxFillRect(px, py, 2, 2);
-    }
-  }
 }
 
 static void setupCheckIcon(int x, int y) {
@@ -525,18 +614,22 @@ static void setupCheckIcon(int x, int y) {
   gfxLine(x + 2, y + 7, x + 7, y + 2);
 }
 
+static void setupSpinner(int cx, int cy, unsigned long now) {
+  const int active = (int)((now / 90) % 8);
+  for (int i = 0; i < 8; i++) {
+    const float a = i * (PI / 4.0f);
+    const int px = cx + (int)lroundf(cosf(a) * 3.0f);
+    const int py = cy + (int)lroundf(sinf(a) * 3.0f);
+    if (i == active || i == (active + 7) % 8) gfxFillRect(px, py, 2, 2);
+    else gfxPixel(px, py);
+  }
+}
+
 static void setupStepIcon(SetupStepState state, int x, int y, unsigned long now) {
   if (state == STEP_OK) {
     setupCheckIcon(x, y + 1);
   } else if (state == STEP_RUN) {
-    const int active = (int)((now / 90) % 8);
-    for (int i = 0; i < 8; i++) {
-      const float a = i * (PI / 4.0f);
-      const int px = x + 3 + (int)lroundf(cosf(a) * 3.0f);
-      const int py = y + 4 + (int)lroundf(sinf(a) * 3.0f);
-      if (i == active || i == (active + 7) % 8) gfxFillRect(px, py, 2, 2);
-      else gfxPixel(px, py);
-    }
+    setupSpinner(x + 3, y + 4, now);
   } else if (state == STEP_FAIL) {
     gfxLine(x, y + 1, x + 6, y + 7);
     gfxLine(x + 6, y + 1, x, y + 7);
@@ -554,6 +647,34 @@ static void setupPill(int x, int y, int w, const char* label, bool pressed) {
     gfxRoundFrame(x, y, w, 13, 6);
     gfxText(tx, y + 2, label);
   }
+}
+
+// Mata busur (senang/bicara): atas membulat, bawah melengkung ke dalam.
+static void setupArchEye(int cx, int top, int w = 28, int h = 14) {
+  const int x0 = cx - w / 2;
+  gfxFillRoundRect(x0, top, w, h + 6, 8);
+  faceFillEllipse(cx, top + h + 7, w / 2 - 3, 10, COLOR_BLACK);
+  gfxFillRect(x0 - 1, top + h + 1, w + 2, 10, COLOR_BLACK);
+}
+
+static void setupWavyMouth(int y, unsigned long now, float amp) {
+  int prevX = 46;
+  int prevY = y;
+  for (int x = 47; x <= 82; x++) {
+    int dy = 0;
+    if (x >= 51 && x <= 77) {
+      const float u = (float)(x - 51) / 26.0f;
+      dy = (int)lroundf(sinf(u * 4.0f * PI + now / 90.0f) * amp * sinf(u * PI));
+    }
+    gfxLine(prevX, prevY, x, y - dy);
+    prevX = x;
+    prevY = y - dy;
+  }
+}
+
+static void setupSparkle(int x, int y) {
+  gfxLine(x - 3, y, x + 3, y);
+  gfxLine(x, y - 3, x, y + 3);
 }
 
 static void setupDrawQr(int x, int y) {
@@ -575,124 +696,178 @@ static String setupCodeSpaced() {
 
 void renderSetup() {
   const unsigned long now = millis();
-  switch (setupStage) {
-    case SETUP_GREET:
-      roboEyes.render(FACE_SCENE_TALK, "Halo! Aku ABOT. Yuk setup dulu ya");
-      return;
-    case SETUP_TRAIN_REPLY:
-      roboEyes.render(FACE_SCENE_THINK);
-      return;
-    case SETUP_DONE:
-      roboEyes.render(FACE_SCENE_ARRIVE, "SIAP!");
-      return;
-    default:
-      break;
-  }
-
+  const int step = setupStepNumber(setupStage);
   beginFrame();
-  switch (setupStage) {
-    case SETUP_APP:
-      if (setupShowQr && setupQrSize > 0) {
-        setupDrawQr(3, 3);
-        const int tx = 3 + setupQrSize * 2 + 5;
-        gfxText(tx, 0, "1/4 UNDUH");
-        gfxText(tx, 14, "Scan QR");
-        gfxText(tx, 25, "unduh app");
-        gfxText(tx, 36, "ABOT");
-        gfxText(tx, 47, "Driver");
-      } else {
-        setupHeader("2/4 TAMBAH ABOT", 1);
-        if ((now / 600) % 2 == 0) setupBtIcon(4, 14);
-        gfxText(16, 14, "Buka app ABOT,");
-        gfxText(16, 24, "Tambah ABOT:");
-        drawCenteredText(bleDeviceName(), 35, 2);
-        setupFooter("ACTION = lihat QR", false);
-      }
-      break;
 
-    case SETUP_CONFIRM: {
-      setupHeader("2/4 CEK KODE", 1);
-      String phone = String("HP: ") + setupPhone;
-      if (phone.length() > 21) phone = phone.substring(0, 21);
-      gfxText(2, 13, phone);
-      gfxText(2, 23, "Kode sama di HP?");
-      drawCenteredText(setupCodeSpaced(), 33, 2);
-      setupFooter("ACTION=YA TALK=TIDAK", true);
+  switch (setupStage) {
+    case SETUP_GREET: {
+      drawCenteredText("Halo! Aku ABOT", 3, 1);
+      const int bob = (int)lroundf(sinf(now / 450.0f));
+      setupArchEye(44, 20 + bob);
+      setupArchEye(84, 20 + bob);
+      setupWavyMouth(50, now, 1.0f + fabsf(sinf(now / 130.0f)) * 3.0f);
       break;
     }
 
-    case SETUP_WIFI_WAIT: {
-      setupHeader("3/4 WI-FI", 2);
-      setupPhoneIcon(4, 16);
-      setupWifiArcs(32, 40, (int)((now / 400) % 4));
-      gfxText(50, 16, "Pilih hotspot");
-      gfxText(50, 27, "& isi sandi");
-      gfxText(50, 38, "di app HP");
-      String wait = "Menunggu data";
-      for (unsigned long i = 0; i < (now / 400) % 4; i++) wait += ".";
-      setupFooter(wait, false);
+    case SETUP_LEARN_ACTION: {
+      setupHeader("KENALAN TOMBOL", step);
+      gfxText(4, 19, "Tekan", 2);
+      gfxText(4, 38, "ACTION", 2);
+      const bool on = (now / 500) % 2 == 0;
+      setupPill(72, 21, 52, "TALK", false);
+      setupPill(72, 40, 52, "ACTION", on || actionStableState == LOW);
+      if (!on) gfxFillTriangle(64, 46, 69, 43, 69, 49);
+      break;
+    }
+
+    case SETUP_LEARN_TALK: {
+      if ((long)(setupFlashUntil - now) > 0) drawCenteredText("Bagus! Sekarang TALK", 3, 1);
+      else setupHeader("KENALAN TOMBOL", step);
+      gfxText(4, 18, "Tahan TALK", 2);
+      if (setupMicRetry) {
+        gfxText(4, 40, "Belum terdengar,");
+        gfxText(4, 51, "coba lagi :)");
+      } else if (setupMicTest) {
+        gfxText(4, 40, "Ayo bicara...");
+        gfxText(4, 51, "lalu lepas");
+      } else {
+        gfxText(4, 40, "lalu bicara");
+        gfxText(4, 51, "apa saja :)");
+      }
+      const int level = setupMicTest ? constrain((int)audioMicBars, 0, 4) : 0;
+      for (int i = 0; i < 6; i++) {
+        int h = 2;
+        if (setupMicTest) h = 3 + (int)lroundf(fabsf(sinf(now / 80.0f + i * 0.9f)) * (2 + level * 3));
+        if (h > 15) h = 15;
+        gfxFillRect(84 + i * 7, 62 - h, 5, h);
+      }
+      break;
+    }
+
+    case SETUP_LEARN_TALK_OK: {
+      setupHeader("KENALAN TOMBOL", step);
+      const int jump = -(int)lroundf(fabsf(sinf(now / 200.0f)) * 2.0f);
+      setupArchEye(44, 19 + jump, 28, 13);
+      setupArchEye(84, 19 + jump, 28, 13);
+      drawCenteredText("Bagus! Aku bisa", 44, 1);
+      drawCenteredText("mendengarmu", 54, 1);
+      break;
+    }
+
+    case SETUP_APP:
+      if (setupQrSize > 0) {
+        setupDrawQr(3, 3);
+        gfxText(66, 3, "UNDUH APP");
+        gfxText(66, 19, "Scan QR,");
+        gfxText(66, 29, "pasang APK");
+        gfxText(66, 39, "di GitHub");
+        setupFooterInv("ACTION=OK", 64, 64);
+      } else {
+        setupHeader("UNDUH APP", step);
+        drawCenteredText("Unduh app ABOT", 20, 1);
+        drawCenteredText("Driver di GitHub:", 30, 1);
+        drawCenteredText("kambingalam", 40, 1);
+        setupFooterInv("ACTION=OK");
+      }
+      break;
+
+    case SETUP_PAIR:
+      setupHeader("HUBUNGKAN", step);
+      if ((now / 600) % 2 == 0) setupBtIcon(64, 3);
+      gfxText(2, 19, "Buka app ABOT,");
+      gfxText(2, 29, "Hubungkan ABOT:");
+      drawCenteredText(bleDeviceName(), 42, 2);
+      break;
+
+    case SETUP_CONFIRM:
+      setupHeader("CEK KODE", step);
+      gfxText(2, 18, String("HP: ") + setupPhone);
+      drawCenteredText(setupCodeSpaced(), 30, 2);
+      setupFooterInv("ACTION=YA TALK=TIDAK");
+      break;
+
+    case SETUP_DATA_WAIT: {
+      setupHeader("ISI DI HP", step);
+      setupPhoneIcon(4, 19);
+      const char* labels[3] = { "Wi-Fi / hotspot", "Sandi Wi-Fi", "API key Groq" };
+      const bool done[3] = { setupGotWifi, setupGotWifi, setupGotGroq || cfgGroqKey.length() > 0 };
+      for (int i = 0; i < 3; i++) {
+        const int y = 19 + i * 11;
+        if (done[i]) setupCheckIcon(26, y + 1);
+        else setupSpinner(29, y + 4, now);
+        gfxText(37, y, labels[i]);
+      }
+      gfxText(26, 54, "isi di app ABOT");
       break;
     }
 
     case SETUP_CONNECT: {
-      setupHeader("3/4 MENYAMBUNG", 2);
+      setupHeader("MENYAMBUNG", step);
       String wifiLabel = String("Wi-Fi ") + cfgWifiSsid;
       if (wifiLabel.length() > 18) wifiLabel = wifiLabel.substring(0, 18);
-      const char* aiLabel = (setupAiState == STEP_SKIP) ? "AI: isi key di app" : "Tes AI";
-      setupStepIcon(setupSessionBle ? STEP_OK : STEP_SKIP, 2, 13, now);
-      gfxText(13, 13, "Bluetooth");
-      setupStepIcon(setupWifiState, 2, 23, now);
-      gfxText(13, 23, wifiLabel);
+      setupStepIcon(setupSessionBle ? STEP_OK : STEP_SKIP, 2, 17, now);
+      gfxText(13, 17, "Bluetooth");
+      setupStepIcon(setupWifiState, 2, 27, now);
+      gfxText(13, 27, wifiLabel);
       if (setupWifiState == STEP_OK) {
-        setupStepIcon(setupServerState, 2, 33, now);
-        gfxText(13, 33, setupServerState == STEP_SKIP ? "Server: buka app" : "Server ABOT");
+        setupStepIcon(setupServerState, 2, 37, now);
+        gfxText(13, 37, setupServerState == STEP_SKIP ? "Server: buka app" : "Server ABOT");
       }
       if (setupServerState != STEP_RUN) {
-        setupStepIcon(setupAiState, 2, 43, now);
-        gfxText(13, 43, aiLabel);
+        setupStepIcon(setupAiState, 2, 47, now);
+        gfxText(13, 47, setupAiState == STEP_SKIP ? "AI: isi key di app" : "Tes AI");
       }
-      int done = 1 + (setupWifiState == STEP_OK) + (setupServerState != STEP_RUN) + (setupAiState != STEP_RUN);
-      gfxFrame(0, 56, 128, 8);
-      gfxFillRect(2, 58, (124 * done) / 4, 4);
+      const int doneCount = 1 + (setupWifiState == STEP_OK) + (setupServerState != STEP_RUN) +
+                            (setupAiState != STEP_RUN);
+      gfxFrame(0, 58, 128, 6);
+      gfxFillRect(2, 60, (124 * doneCount) / 4, 2);
       break;
     }
 
     case SETUP_WIFI_FAIL:
-      // mata sedih
-      gfxFillRoundRect(FACE_EYE_L_X - 14, 10, 28, 16, 6);
-      gfxFillRoundRect(FACE_EYE_R_X - 14, 10, 28, 16, 6);
-      gfxFillTriangle(FACE_EYE_L_X - 16, 8, FACE_EYE_L_X + 16, 8, FACE_EYE_L_X - 16, 19, COLOR_BLACK);
-      gfxFillTriangle(FACE_EYE_R_X - 16, 8, FACE_EYE_R_X + 16, 8, FACE_EYE_R_X + 16, 19, COLOR_BLACK);
-      drawCenteredText("Hotspot tak ketemu", 30, 1);
-      drawCenteredText("Cek hotspot HP-mu", 40, 1);
-      setupFooter("TALK = COBA LAGI", true);
+      setupHeader("WI-FI GAGAL", step);
+      gfxFillRoundRect(31, 19, 26, 14, 6);
+      gfxFillRoundRect(71, 19, 26, 14, 6);
+      gfxFillTriangle(30, 17, 58, 17, 30, 26, COLOR_BLACK);
+      gfxFillTriangle(70, 17, 98, 17, 98, 26, COLOR_BLACK);
+      drawCenteredText("Hotspot tak ketemu", 38, 1);
+      setupFooterInv("TALK = COBA LAGI");
       break;
-
-    case SETUP_TRAIN_ACTION: {
-      setupHeader("4/4 LATIHAN", 3);
-      gfxText(4, 14, "Tekan", 2);
-      gfxText(4, 32, "ACTION", 2);
-      const bool blinkOn = (now / 500) % 2 == 0;
-      setupPill(72, 18, 52, "TALK", false);
-      setupPill(72, 36, 52, "ACTION", blinkOn || actionStableState == LOW);
-      if (!blinkOn) gfxFillTriangle(64, 42, 69, 39, 69, 45);
-      setupFooter("sekali saja", false);
-      break;
-    }
 
     case SETUP_TRAIN_TALK: {
-      setupHeader("4/4 LATIHAN", 3);
-      gfxText(4, 14, "Tahan TALK", 2);
-      gfxText(4, 36, "lalu bilang:");
-      gfxText(4, 46, "\"Halo ABOT!\"");
+      setupHeader("TES BICARA", step);
+      gfxText(4, 18, "Tahan TALK", 2);
+      gfxText(4, 40, "lalu bilang:");
+      gfxText(4, 51, "\"Halo ABOT!\"");
       const bool pressed = talkStableState == LOW;
-      setupPill(80, 36, 44, "TALK", pressed);
-      gfxFrame(80, 52, 44, 7);
+      setupPill(82, 38, 42, "TALK", pressed);
+      gfxFrame(82, 55, 42, 7);
       if (pressed) {
         unsigned long held = now - talkPressedAt;
         if (held > BUTTON_HOLD_MS) held = BUTTON_HOLD_MS;
-        gfxFillRect(82, 54, (int)(40UL * held / BUTTON_HOLD_MS), 3);
+        gfxFillRect(84, 57, (int)(38UL * held / BUTTON_HOLD_MS), 3);
       }
+      break;
+    }
+
+    case SETUP_TRAIN_REPLY: {
+      setupHeader("TES BICARA", step);
+      const int active = (int)((now / 300) % 3);
+      for (int i = 0; i < 3; i++) gfxFillCircle(52 + i * 12, 34, i == active ? 3 : 2);
+      drawCenteredText("ABOT berpikir...", 48, 1);
+      break;
+    }
+
+    case SETUP_DONE: {
+      drawCenteredText("Selamat jalan, Pak!", 3, 1);
+      const int jump = -(int)lroundf(fabsf(sinf(now / 220.0f)) * 3.0f);
+      setupArchEye(44, 22 + jump);
+      setupArchEye(84, 22 + jump);
+      static const uint8_t spark[4][2] = { { 10, 24 }, { 118, 26 }, { 12, 52 }, { 116, 54 } };
+      for (int i = 0; i < 4; i++) {
+        if ((now / 250 + i) % 3 != 0) setupSparkle(spark[i][0], spark[i][1]);
+      }
+      drawCenteredText("SIAP!", 44, 2);
       break;
     }
 
@@ -709,11 +884,10 @@ void renderSetup() {
 static void setupDrawFactoryReset(unsigned long elapsed) {
   const int left = 10 - (int)(elapsed / 1000);
   beginFrame();
-  gfxText(2, 0, "RESET PABRIK");
-  gfxLine(0, 10, 127, 10);
-  gfxText(2, 13, "Tahan TALK+ACTION");
-  gfxText(2, 25, "Semua setelan");
-  gfxText(2, 35, "akan dihapus");
+  gfxText(2, 3, "RESET PABRIK");  // pita kuning
+  gfxText(2, 18, "Tahan TALK+ACTION");
+  gfxText(2, 30, "Semua setelan");
+  gfxText(2, 40, "akan dihapus");
   const int cx = 111;
   const int cy = 38;
   gfxCircle(cx, cy, 14);

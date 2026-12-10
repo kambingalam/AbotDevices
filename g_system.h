@@ -49,7 +49,9 @@ void updateButtons() {
         return;
       }
       if (otaActive || otaLaunched) return;
-      if (talkLongTriggered && listeningActive) {
+      if (talkLongTriggered && setupModeActive && !listeningActive) {
+        setupOnTalkReleased();  // V3.58.0: akhir tes mikrofon SETUP
+      } else if (talkLongTriggered && listeningActive) {
         stopListening();
         if (setupModeActive) setupOnTalkReleased();  // V3.57.0: latihan bicara selesai
       } else if (!talkLongTriggered && held < BUTTON_HOLD_MS) {
@@ -62,7 +64,7 @@ void updateButtons() {
 
   if (talkStableState == LOW && !talkLongTriggered && !otaUiLocked() && now - talkPressedAt >= BUTTON_HOLD_MS) {
     talkLongTriggered = true;
-    if (!setupAllowsVoice()) return;  // V3.57.0: saat SETUP, bicara hanya di tahap latihan
+    if (setupModeActive && setupOnTalkHold()) return;  // V3.58.0: tes mikrofon / diabaikan saat SETUP
     startListening();
     Serial.println(listeningActive ? "[BUTTON TALK] HOLD CONFIRMED (rekam)"
                                    : "[BUTTON TALK] HOLD gagal");
