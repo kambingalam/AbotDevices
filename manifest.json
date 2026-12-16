@@ -1,16 +1,19 @@
 {
   "schema": 1,
   "device": "abot-esp32s3",
-  "version": "3.60.0",
+  "version": "3.61.0",
   "min_version": "3.51.0",
-  "url": "https://github.com/kambingalam/AbotDevices/releases/download/V3_60_0/ABOT_V3_60_0.ino.bin",
-  "size": 2510896,
-  "sha256": "b7678c05c41c743a9d1749d5f7d65676c2000c94728bd4b93c055f684306ea11",
+  "url": "https://github.com/kambingalam/AbotDevices/releases/download/V3_61_0/ABOT_V3_61_0.ino.bin",
+  "size": 2708640,
+  "sha256": "959f8247e77de3a3cccb5a98142bdc61bd23145bf020f7792e6996e3eb4eb5b0",
   "min_battery": 30,
-  "released": "2026-12-10",
+  "released": "2026-12-16",
   "notes": [
-    "Perbaikan: setelah SETUP selesai ABOT tidak lagi tampak restart (gambar ABOT SIAP MENEMANI tidak muncul lagi)",
-    "Selama SETUP, jawaban AI hanya suara + subtitle, layar SETUP tidak tertimpa",
-    "Sapaan biasa ke AI cukup wajah menyapa; animasi intro penuh lewat perintah \"putar intro\""
+    "Tampilan OLED baru: wajah utuh di zona biru, status di zona kuning, wajah bicara dengan teks mengikuti suara",
+    "Kuis, trivia, cerita, dan humor kini dibacakan suara dan tidak lagi terpotong",
+    "Perbaikan: kalimat suara ke-2, ke-4, dst. tidak lagi terlewat; soal kuis bisa diulang",
+    "Tiba di tujuan saat ABOT bicara: layar kembali ke wajah bicara sampai suara selesai",
+    "Tombol ACTION: tekan = menu hiburan, tahan = musik; saat lagu berbunyi tekan = lagu berikutnya",
+    "Lagu dijeda 20 detik otomatis berhenti dan layar kembali ke mata ABOT"
   ]
 }
