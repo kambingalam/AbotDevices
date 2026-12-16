@@ -4,7 +4,8 @@ void printHelp() {
   Serial.println("========================================");
   Serial.println("COMMANDS:");
   Serial.println("TOMBOL TALK   : tahan=bicara, tekan=jam/cuaca");
-  Serial.println("TOMBOL ACTION : tekan=musik, tahan=lagu berikut / companion");
+  Serial.println("TOMBOL ACTION : tekan=menu hiburan (kuis/trivia/cerita/humor), tahan=musik putar/jeda");
+  Serial.println("                saat lagu berbunyi: tekan=lagu berikutnya | jeda 20 dtk = musik berhenti");
   Serial.println("M = MAP | U = CARA MENGGUNAKAN | G = TRIP BARU");
   Serial.println("C = CONVERSATION ON / X = OFF");
   Serial.println("Q = QUIZ | T = TRIVIA | H = HUMOR | S = STORY");

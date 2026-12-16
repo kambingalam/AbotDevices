@@ -1,6 +1,6 @@
 /*
   ============================================================================
-   OJOL ASSISTEN (ABOT) V3.60.0 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
+   OJOL ASSISTEN (ABOT) V3.61.0 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
   ============================================================================
    Fungsi    : Display navigasi + AI companion + voice chat + Music Player
    Target    : ESP32-S3 N16R8 (16 MB flash, OPI PSRAM) + OLED SSD1306 128x64 (I2C)
@@ -13,6 +13,51 @@
                CFG?  |  CFG CLEAR
    Library   : U8g2, FluxGarage RoboEyes, ArduinoJson (v7), PubSubClient,
                ESP32-audioI2S
+
+   V3.61.0 PERUBAHAN (tampilan OLED kuning-biru, dasar 3.60.0):
+     • Mesin wajah v3 (abot_face.h): wajah selalu utuh di zona biru (y >= 18),
+       tidak lagi terbelah garis celah kuning-biru.
+     • Zona kuning = status: jam, suhu, Wi-Fi, baterai (DIAM/BERPIKIR/TIDUR),
+       titik rekam + durasi (MENDENGAR), ikon speaker + jenis jawaban (BICARA).
+     • DIAM: mata + senyum (mulut ikut ekspresi: sedih, marah, lelah, kaget).
+     • MENDENGAR: garis gelombang halus, tinggi mengikuti level mic.
+     • BICARA: mulut buka-tutup + frasa 2-3 kata huruf tebal (font 7x13B)
+       yang berganti mengikuti suara, menggantikan subtitle berjalan.
+     • TRIVIA / KUIS / CERITA / HUMOR memakai layar BICARA yang sama
+       (sebelumnya dinding teks 6 baris yang bertumpuk dengan judul).
+     • KUIS / TRIVIA / HUMOR / CERITA dari Serial T/Q/H/S dan menu MAU LANJUT?
+       kini juga dibacakan TTS (sebelumnya hanya teks).
+     • Teks di layar mengikuti kalimat yang sedang diucapkan TTS; sebelumnya
+       penghitung ketik 16 ms/huruf membuat teks jauh mendahului suara.
+       Tanpa suara (mute/offline) teks berganti dengan tempo baca ~14 huruf/detik.
+     • Konten lebih utuh: prompt meminta kalimat lengkap, jawaban terpotong
+       dipangkas ke kalimat utuh, kuis tidak lagi terpotong di kata "jawabannya",
+       layar menampung 64 frasa (cerita panjang tidak terpotong).
+    • Bisa dikompilasi dengan Arduino-ESP32 core 4.x (ESP-IDF 6, Mbed TLS 4)
+      maupun 3.3.x: SHA-256 OTA lewat AbotSha256 (SHA256Builder di core 4),
+      Bluetooth lewat BLEStream (NUS, UUID sama) di core 4, BLEDevice di core 3.
+    • Bug TTS: potongan kalimat ke-2, ke-4, dst. tidak terdengar. Event EOF
+      audioI2S 4.x terlambat satu loop() sehingga potongan berikutnya langsung
+      dianggap selesai. Antrean event kini dikosongkan tiap potongan.
+      (Akibatnya dulu: soal kuis tidak terdengar, cerita/trivia terasa gantung.)
+    • Kuis: "pertanyaannya apa?" / "ulangi" / "gak dengar" membacakan ulang soal
+      yang tersimpan, tidak lagi meminta LLM yang membuat soal baru.
+    • Log alasan reset menyebut usb/ext/jtag/pwr_glitch/cpu_lockup (dulu "other").
+    • Tiba di tujuan saat ABOT masih bicara: wajah "SAMPAI!" 3,5 detik, lalu
+      kembali ke layar BICARA sampai suara selesai (dulu jatuh ke mata default
+      padahal TTS masih jalan). Pengingat "Pastikan barang..." tampil penuh
+      setelah suara selesai. Lanjutan cerita bersambung dihentikan setelah tiba.
+    • Pengaman layar: selama TTS bicara, tampilan tidak jatuh ke mata default.
+    • Tombol ACTION dibalik: tekan singkat = menu PILIH HIBURAN (KUIS / TRIVIA /
+      CERITA / HUMOR / MUSIK / SELESAI), tahan = musik (putar acak / jeda /
+      lanjut). Memilih hiburan saat musik jalan menghentikan musik dulu.
+    • ACTION saat lagu berbunyi / dimuat: tekan singkat = lagu berikutnya
+      (lagu kiriman HP: HP diminta mengirim lagu berikutnya lewat event
+      "ended", dulu lagu yang sama diulang). Saat musik dijeda / diam,
+      tekan singkat tetap membuka menu PILIH HIBURAN.
+    • Lagu dijeda 20 detik (dulu 90 detik): musik berhenti, layar musik
+      ditutup dan kembali ke mata ABOT; mode tidur bisa berjalan lagi.
+      Tahan ACTION sesudahnya = lagu yang sama diputar dari awal.
 
    V3.60.0 PERUBAHAN (perbaikan bug, dasar 3.59.0):
      • Bug: setelah SETUP selesai ABOT tampak restart dan menampilkan gambar
@@ -222,7 +267,13 @@ enum DestinationStage : unsigned char;
 #include <freertos/semphr.h>
 #include <driver/i2s_std.h>
 #include <esp_heap_caps.h>
+// V3.61.0: core 4.x (ESP-IDF 6 + Mbed TLS 4) menghapus mbedtls/sha256.h;
+// SHA-256 OTA memakai SHA256Builder (library Hash bawaan core).
+#if ESP_ARDUINO_VERSION_MAJOR >= 4
+#include <SHA2Builder.h>
+#else
 #include <mbedtls/sha256.h>
+#endif
 #include <Audio.h>
 
 #include <Preferences.h>
@@ -268,15 +319,17 @@ void startIntroduction();
 void startTripIntroduction();
 void startNewTrip();
 void startCompanion(CompanionType type);
-void finishCompanionGeneration(const String& text, CompanionType type);
+void finishCompanionGeneration(const String& text, CompanionType type, bool speakSelf = true);
 void finishCompanion();
 void renderCompanion();
 void renderCompanionNextMenu();
 void openCompanionNextMenu(unsigned long delayMs);
+void openCompanionMenuFromButton();
 void closeCompanionNextMenu();
 void companionNextMenuStep();
 void companionNextMenuChoose();
 void handleArrival();
+void renderVoiceText();
 void startNavigationAI();
 void startOSRM();
 void startWeatherFetch();

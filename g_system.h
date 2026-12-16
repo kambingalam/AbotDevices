@@ -4,8 +4,12 @@
 // ===========================================================================
 //  BUTTONS
 // ===========================================================================
-void startActionButtonFunction() {
-  if (listeningActive || voicePipelineActive) return;
+// V3.61.0: fungsi ACTION dibalik.
+//  Tekan singkat = menu hiburan (KUIS / TRIVIA / CERITA / HUMOR / MUSIK / SELESAI),
+//                  KECUALI saat lagu berbunyi / dimuat: tekan singkat = lagu berikutnya.
+//  Tahan         = musik: putar acak saat diam, jeda / lanjut saat sedang jalan.
+//  Lagu dijeda 20 detik -> musik berhenti, layar kembali ke mata (music_player.h).
+static void clearScreensForAction() {
   companionActive = false;
   companionNextMenuActive = false;
   companionNextMenuPending = false;
@@ -14,17 +18,27 @@ void startActionButtonFunction() {
   cancelThinking();
   infoModeActive = false;
   mapRequested = false;
-  musicRequestPost(MCMD_TOGGLE, "", "");
-  Serial.println("[BUTTON ACTION] SHORT -> MUSIK");
 }
 
-void startActionCompanionRandom() {
-  if (destinationAskActive) return;
-  CompanionType types[4] = {
-    COMPANION_HUMOR, COMPANION_QUIZ, COMPANION_TRIVIA, COMPANION_STORY
-  };
-  CompanionType selected = types[random(0, 4)];
-  startCompanion(selected);
+void startActionMusicToggle() {
+  if (listeningActive || voicePipelineActive) return;
+  clearScreensForAction();
+  musicRequestPost(MCMD_TOGGLE, "", "");
+  Serial.println("[BUTTON ACTION] HOLD -> MUSIK");
+}
+
+void startActionMusicNext() {
+  if (listeningActive || voicePipelineActive) return;
+  clearScreensForAction();
+  musicRequestPost(MCMD_NEXT, "", "");
+  Serial.println("[BUTTON ACTION] SHORT -> LAGU BERIKUTNYA");
+}
+
+void startActionCompanionMenu() {
+  if (listeningActive || voicePipelineActive || destinationAskActive) return;
+  clearScreensForAction();
+  openCompanionMenuFromButton();
+  Serial.println("[BUTTON ACTION] SHORT -> MENU HIBURAN");
 }
 
 void updateButtons() {
@@ -99,9 +113,13 @@ void updateButtons() {
         else companionNextMenuChoose();
         return;
       }
-      if (held < BUTTON_HOLD_MS) startActionButtonFunction();
-      else if (musicHasSession()) musicRequestPost(MCMD_NEXT, "", "");
-      else startActionCompanionRandom();
+      if (held < BUTTON_HOLD_MS) {
+        // V3.61.0: selama lagu berbunyi tekan singkat = lagu berikutnya.
+        if (musicCanSkip()) startActionMusicNext();
+        else startActionCompanionMenu();
+      } else {
+        startActionMusicToggle();
+      }
     }
   }
 }
@@ -761,8 +779,8 @@ void renderStartupOnboarding() {
     gfxLine(10, 13, 117, 13);
     gfxText(2, 20, "TALK tahan=bicara");
     gfxText(2, 32, "TALK tekan=jam/cuaca");
-    gfxText(2, 44, "ACTION tekan=MUSIK");
-    gfxText(2, 56, "ACTION tahan=hiburan");
+    gfxText(2, 44, "ACTION tekan=HIBURAN");
+    gfxText(2, 56, "ACTION tahan=MUSIK");
     presentFrame();
     unsigned long usageMs = fastLink ? STARTUP_USAGE_LINK_MS
                                      : STARTUP_USAGE_DURATION;

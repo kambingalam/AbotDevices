@@ -5,6 +5,30 @@
 
 constexpr unsigned long OTA_STALL_TIMEOUT_MS = 30000UL;   // tanpa data sama sekali
 constexpr unsigned long OTA_TOTAL_TIMEOUT_MS = 600000UL;  // batas total unduhan
+
+// V3.61.0: SHA-256 untuk verifikasi biner OTA, jalan di core 3.x dan 4.x.
+// Core 4.x (Mbed TLS 4) tidak lagi menyediakan mbedtls/sha256.h.
+class AbotSha256 {
+public:
+#if ESP_ARDUINO_VERSION_MAJOR >= 4
+  void begin() { sha_.begin(); }
+  void add(const uint8_t* data, size_t len) { sha_.add(data, len); }
+  void finish(uint8_t out[32]) {
+    sha_.calculate();
+    sha_.getBytes(out);
+  }
+private:
+  SHA256Builder sha_;
+#else
+  AbotSha256() { mbedtls_sha256_init(&ctx_); }
+  ~AbotSha256() { mbedtls_sha256_free(&ctx_); }
+  void begin() { mbedtls_sha256_starts(&ctx_, 0); }
+  void add(const uint8_t* data, size_t len) { mbedtls_sha256_update(&ctx_, data, len); }
+  void finish(uint8_t out[32]) { mbedtls_sha256_finish(&ctx_, out); }
+private:
+  mbedtls_sha256_context ctx_;
+#endif
+};
 // ===========================================================================
 //  OTA (BENERAN)
 // ===========================================================================
@@ -207,9 +231,8 @@ void startOTAUpdate(const String& url, const String& requestId,
     return;
   }
 
-  mbedtls_sha256_context shaCtx;
-  mbedtls_sha256_init(&shaCtx);
-  mbedtls_sha256_starts(&shaCtx, 0);
+  AbotSha256 shaCtx;
+  shaCtx.begin();
 
   WiFiClient* stream = http.getStreamPtr();
   size_t written = 0;
@@ -223,7 +246,6 @@ void startOTAUpdate(const String& url, const String& requestId,
 
     if (otaCancelRequested) {
       Update.abort();
-      mbedtls_sha256_free(&shaCtx);
       http.end();
       sendError("cancelled", "OTA dibatalkan dari aplikasi");
       return;
@@ -240,7 +262,6 @@ void startOTAUpdate(const String& url, const String& requestId,
       const bool tooLong = now - dlStart > OTA_TOTAL_TIMEOUT_MS;
       if (stalled || tooLong) {
         Update.abort();
-        mbedtls_sha256_free(&shaCtx);
         http.end();
         sendError("download_failed", stalled ? "tidak ada data 30s" : "unduhan > 10 menit");
         return;
@@ -255,11 +276,10 @@ void startOTAUpdate(const String& url, const String& requestId,
     if (readBytes == 0) continue;
     lastDataAt = millis();
 
-    mbedtls_sha256_update(&shaCtx, buffer, readBytes);
+    shaCtx.add(buffer, readBytes);
 
     if (Update.write(buffer, readBytes) != readBytes) {
       Update.abort();
-      mbedtls_sha256_free(&shaCtx);
       http.end();
       sendError("write_failed", "Update.write gagal");
       return;
@@ -277,8 +297,7 @@ void startOTAUpdate(const String& url, const String& requestId,
   http.end();
 
   uint8_t digest[32];
-  mbedtls_sha256_finish(&shaCtx, digest);
-  mbedtls_sha256_free(&shaCtx);
+  shaCtx.finish(digest);
 
   if (written != (size_t)contentLength) {
     Update.abort();

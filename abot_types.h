@@ -47,7 +47,10 @@ enum CompanionType : unsigned char { COMPANION_NONE,
                                      COMPANION_CARD };
 enum CompanionPlaybackState : unsigned char { COMPANION_IDLE,
                                               COMPANION_TYPING,
-                                              COMPANION_HOLD };
+                                              COMPANION_HOLD,
+                                              COMPANION_SPEAKING,  // V3.61.0: teks ikut suara TTS
+                                              COMPANION_READING }; // V3.61.0: tanpa suara, kecepatan baca
+
 enum WakeIntroStage : unsigned char { WAKE_DARK,
                                       WAKE_ABOT_HELLO,
                                       WAKE_ABOT_PERSONALITY,
@@ -134,6 +137,8 @@ const unsigned long INFO_WEATHER_DURATION = 4500;
 
 const unsigned long SLEEP_IDLE_TIMEOUT = 20000;
 const unsigned long ARRIVAL_DISPLAY_DURATION = 10000;
+// V3.61.0: wajah "SAMPAI!" selalu tampil sekian ms walau ABOT sedang bicara.
+const unsigned long ARRIVAL_FACE_DURATION = 3500;
 const unsigned long TRIP_INTRO_DURATION = 3300;
 const unsigned long TRIP_INTRO_LINK_DURATION = 1200;
 const unsigned long BOOT_TRANSITION_MS = 1400;
@@ -251,6 +256,12 @@ unsigned long thinkingDemoUntil = 0;
 PersonalityMode personalityMode = PERSONALITY_NORMAL;
 CompanionType currentCompanion = COMPANION_NONE;
 CompanionPlaybackState companionPlayback = COMPANION_IDLE;
+// V3.61.0: KUIS/TRIVIA/HUMOR/CERITA dibacakan TTS, layar mengikuti suara.
+String companionFullText = "";             // teks lengkap yang tampil / dibacakan
+String companionSpeakText = "";            // antrean TTS untuk voiceTask (bit 0x04)
+volatile bool companionSpeechSeen = false;  // TTS sudah sempat berjalan
+unsigned long companionSpeechStartAt = 0;
+unsigned long companionReadUntil = 0;
 
 bool quizWaitingAnswer = false;
 String currentQuizQuestion = "";
@@ -264,6 +275,7 @@ unsigned long companionNextMenuDelayMs = 350;
 int companionNextMenuPage = 0;
 int companionNextMenuSel = 0;                  // V3.55.2: pilihan aktif menu 2 tombol
 unsigned long companionNextMenuChangedAt = 0;  // V3.55.2: animasi geser kartu
+bool companionMenuFromButton = false;          // V3.61.0: menu dibuka dari ACTION tekan singkat
 
 String companionPages[MAX_COMPANION_PAGES][MAX_COMPANION_LINES];
 int companionPageCount = 0;
@@ -287,6 +299,10 @@ bool tripArrived = false;
 bool arrivalActive = false;
 bool tripMapPending = false;
 unsigned long arrivalStartedAt = 0;
+// V3.61.0: awal layar pengingat "Pastikan barang..." (digeser selama ABOT bicara).
+unsigned long arrivalReminderAt = 0;
+// V3.61.0: naik setiap tiba di tujuan; lanjutan cerita berhenti bila berubah.
+volatile uint32_t arrivalCount = 0;
 bool tripIntroActive = false;
 unsigned long tripIntroStartedAt = 0;
 bool tripIntroTriggerAsk = false;

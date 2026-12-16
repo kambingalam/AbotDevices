@@ -47,7 +47,9 @@ constexpr uint8_t MCMD_NONE = 0, MCMD_PLAY = 1, MCMD_TOGGLE = 2, MCMD_PAUSE = 3,
 
 constexpr int           MUSIC_MAX_TRACKS        = 10;
 constexpr unsigned long MUSIC_LOAD_TIMEOUT_MS   = 20000UL;
-constexpr unsigned long MUSIC_SOFT_PAUSE_MAX_MS = 90000UL;
+// V3.61.0: 90 s -> 20 s. Lagu dijeda 20 detik = musik berhenti, layar kembali
+// ke mata ABOT (mode tidur bisa jalan lagi). Tahan ACTION = lagu yang sama dari awal.
+constexpr unsigned long MUSIC_SOFT_PAUSE_MAX_MS = 20000UL;
 
 constexpr int MUSIC_AREA_X = 2, MUSIC_AREA_Y = 12, MUSIC_AREA_W = 56, MUSIC_AREA_H = 40;
 
@@ -98,6 +100,10 @@ static unsigned long musicLastRunningMs  = 0; // <--- FIX: Untuk mendeteksi buff
 
 static inline bool musicScreenWanted() { return musicState != MUS_STOPPED; }
 static inline bool musicHasSession()   { return musicState != MUS_STOPPED; }
+// V3.61.0: ACTION tekan singkat = lagu berikutnya selama lagu berbunyi / dimuat.
+static inline bool musicCanSkip() {
+  return (musicState == MUS_PLAYING || musicState == MUS_LOADING) && musicCount > 0 && musicIndex >= 0;
+}
 
 // ---------------------------------------------------------------------------
 //  Helper
@@ -660,7 +666,7 @@ static void musicTick() {
     }
   } else if (st == MUS_PAUSED) {
     if (millis() - musicPauseStartMs > MUSIC_SOFT_PAUSE_MAX_MS) {
-      Serial.println("[MUSIC] jeda terlalu lama, stream dilepas");
+      Serial.println("[MUSIC] jeda 20 detik -> musik berhenti, kembali ke mata ABOT");
       audioI2S.stopSong();
       {
         StateLock lock;
@@ -815,6 +821,21 @@ static void musicServiceRequest() {
   }
 
   if (cmd == MCMD_NEXT) {
+    // V3.61.0: lagu kiriman HP -> HP yang memilih lagu berikutnya (event "ended").
+    // Sebelumnya musicAdvance() pada daftar 1 lagu memutar ulang lagu yang sama.
+    if (musicAppQueue && musicState != MUS_STOPPED) {
+      audioI2S.stopSong();
+      musicSetDisplay("Lagu berikutnya...", "dari HP", 0);
+      {
+        StateLock lock;
+        musicState       = MUS_LOADING;
+        musicHasStarted  = false;
+        musicLoadStartMs = millis();
+      }
+      Serial.println("[MUSIC] lagu berikutnya -> diminta ke HP");
+      musicNotify("ended");
+      return;
+    }
     if (musicCount > 0 && musicIndex >= 0) {
       musicAdvance(+1);
       return;

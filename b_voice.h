@@ -22,6 +22,23 @@ static void voiceEmotion(CharacterEmotion e) {
   setCharacterEmotion(e);
 }
 
+// V3.61.0: pengguna minta soal kuis diulang ("pertanyaannya apa?", "ulangi",
+// "gak dengar"). Sebelumnya permintaan ini dikirim ke LLM yang malah membuat
+// soal baru. Sekarang soal yang tersimpan dibacakan ulang tanpa LLM.
+static bool quizAskRepeat(const String& transcript) {
+  String low = transcript;
+  low.toLowerCase();
+  static const char* const KEYS[] = {
+    "ulang", "pertanyaan", "soalnya", "soal apa", "apa soal",
+    "tidak dengar", "gak dengar", "nggak dengar", "ga dengar", "enggak dengar",
+    "kurang jelas", "tidak jelas", "gak jelas", "nggak jelas"
+  };
+  for (const char* key : KEYS) {
+    if (low.indexOf(key) >= 0) return true;
+  }
+  return false;
+}
+
 static String quizKeywordFallback(const String& transcript) {
   String low = transcript;
   low.toLowerCase();
@@ -43,11 +60,21 @@ static String quizKeywordFallback(const String& transcript) {
 
 constexpr int STORY_MAX_SEGMENTS = 24;
 
+// V3.61.0: lanjutan cerita dihentikan bila ABOT tiba di tujuan; bagian yang
+// sedang dibacakan tetap diselesaikan.
+static bool storyStoppedByArrival(uint32_t arrivalAtStart) {
+  if (arrivalCount == arrivalAtStart) return false;
+  Serial.println("[VOICE] Sudah sampai tujuan, lanjutan cerita dihentikan");
+  return true;
+}
+
 static void storyContinue(const String& request, const VoiceAct& first) {
   String told = first.say;
   bool more = first.more;
+  const uint32_t arrivalAtStart = arrivalCount;
   for (int seg = 1; seg < STORY_MAX_SEGMENTS && more; seg++) {
     if (ttsStop || speakAborted || volumeLevel == 0) break;
+    if (storyStoppedByArrival(arrivalAtStart)) break;
     String tail = (told.length() > 500) ? told.substring(told.length() - 500) : told;
     String extra = " Kamu sedang menceritakan cerita bertahap untuk permintaan pengguna: \"" + request + "\". Ini bagian ke-" + String(seg + 1) + ". Bagian terakhir yang sudah kamu ceritakan: \"" + tail + "\". Lanjutkan 4-5 kalimat berikutnya tanpa mengulang. Isi more=true kalau cerita masih "
                                                                                                                                                                                                              "berlanjut, atau more=false kalau ini bagian penutup. show harus none.";
@@ -58,6 +85,7 @@ static void storyContinue(const String& request, const VoiceAct& first) {
       break;
     }
     if (ttsStop || speakAborted) break;
+    if (storyStoppedByArrival(arrivalAtStart)) break;
     told += " ";
     told += nxt.say;
 
@@ -136,12 +164,22 @@ static void voiceProcess() {
     return;
   }
 
+  if (quizWaitingAnswer && currentQuizQuestion.length() > 0 && quizAskRepeat(transcript)) {
+    voiceThinkOff();
+    Serial.println("[KUIS] soal diulang (tanpa LLM)");
+    voiceEmotion(CHARACTER_HAPPY);
+    speakText("Oke, aku ulangi ya. " + currentQuizQuestion);
+    voiceEmotion(CHARACTER_DEFAULT);
+    return;
+  }
+
   groqEnsureModel();
   VoiceAct act;
   String quizExtra = "";
   if (quizWaitingAnswer) {
     quizExtra = " Kuis aktif di layar dengan pertanyaan: \"" + currentQuizQuestion + "\". Jika pesan pengguna adalah jawaban kuis, nilai jawabannya, isi verdict "
                                                                                      "(correct, wrong, atau unknown bila pengguna menyerah), dan sebutkan jawaban yang benar. "
+                                                                                     "Jika pengguna minta soal diulang, ulangi soal itu apa adanya tanpa membuat soal baru dan tanpa membocorkan jawaban. "
                                                                                      "Jika pesan bukan jawaban kuis, abaikan kuis dan kosongkan verdict.";
   }
   bool ok = groqAsk(transcript, quizExtra, act);
@@ -220,6 +258,21 @@ static void voiceTask(void* pv) {
       ttsStop = false;
       voiceProcess();
       voicePipelineActive = false;
+    }
+    if (bits & 0x04) {
+      // V3.61.0: KUIS/TRIVIA/HUMOR/CERITA dari Serial atau menu MAU LANJUT?
+      String say;
+      {
+        StateLock lock;
+        if (companionActive && companionPlayback == COMPANION_SPEAKING) say = companionSpeakText;
+        companionSpeakText = "";
+      }
+      if (say.length() > 0) {
+        musicDropStream();
+        ttsStop = false;
+        voiceTextMode(false);
+        speakText(say);
+      }
     }
     if (bits & 0x02) musicServiceRequest();
   }

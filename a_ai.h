@@ -532,7 +532,7 @@ static void voiceShowCard(CompanionType type, const String& title, const String&
   }
   companionNextMenuDelayMs = 350;
   currentCompanion = type;
-  finishCompanionGeneration(text, type);
+  finishCompanionGeneration(text, type, false);  // V3.61.0: voiceProcess yang membacakan act.say
 }
 
 static CharacterEmotion moodFromString(const String& m) {

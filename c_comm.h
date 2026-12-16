@@ -104,6 +104,16 @@ static const char* resetReasonName(esp_reset_reason_t r) {
     case ESP_RST_WDT: return "wdt";
     case ESP_RST_DEEPSLEEP: return "deepsleep";
     case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_UNKNOWN: return "unknown";
+    case ESP_RST_EXT: return "ext";
+    case ESP_RST_SDIO: return "sdio";
+#if ESP_ARDUINO_VERSION_MAJOR >= 4
+    case ESP_RST_USB: return "usb";
+    case ESP_RST_JTAG: return "jtag";
+    case ESP_RST_EFUSE: return "efuse";
+    case ESP_RST_PWR_GLITCH: return "pwr_glitch";
+    case ESP_RST_CPU_LOCKUP: return "cpu_lockup";
+#endif
     default: return "other";
   }
 }

@@ -88,6 +88,13 @@ void updateDisplay() {
     return;
   }
 
+  // V3.61.0: wajah "SAMPAI!" tetap muncul sebentar walau ABOT sedang bicara;
+  // sesudahnya renderArrival() sendiri kembali ke layar BICARA.
+  if (arrivalActive && millis() - arrivalStartedAt < ARRIVAL_FACE_DURATION) {
+    renderArrival();
+    return;
+  }
+
   if (ttsActive && voiceTextActive && currentTtsPart.length() > 0) {
     renderVoiceText();
     return;
@@ -115,6 +122,12 @@ void updateDisplay() {
   }
   if (musicScreenWanted()) {
     renderMusic();
+    return;
+  }
+  // V3.61.0: pengaman - selama TTS masih bicara, jangan jatuh ke mata
+  // default; tampilkan layar BICARA (wajah bicara + kalimat yang diucapkan).
+  if (ttsActive && currentTtsPart.length() > 0) {
+    renderVoiceText();
     return;
   }
   if (sleepModeActive) {

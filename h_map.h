@@ -217,6 +217,8 @@ void handleArrival() {
   tripArrived = true;
   tripActive = false;
   arrivalStartedAt = millis();
+  arrivalReminderAt = arrivalStartedAt + ARRIVAL_FACE_DURATION;
+  arrivalCount++;
   mapRequested = false;
   hudActive = false;
   hudLockedStep = -1;
@@ -236,8 +238,19 @@ void handleArrival() {
 
 void renderArrival() {
   // V3.56.0: 3,5 detik pertama wajah senang "SAMPAI!", lalu pengingat.
-  if (millis() - arrivalStartedAt < 3500) {
+  const unsigned long now = millis();
+  if (now - arrivalStartedAt < ARRIVAL_FACE_DURATION) {
     roboEyes.render(FACE_SCENE_ARRIVE);
+    return;
+  }
+  // V3.61.0: kalau ABOT masih bicara (mis. jawaban panjang yang dimulai
+  // sebelum tiba), kembali ke layar BICARA sampai suara selesai. Pengingat
+  // baru tampil setelah itu, dengan durasi penuh.
+  const bool speaking = ttsActive && currentTtsPart.length() > 0;
+  if (speaking || voicePipelineActive) {
+    arrivalReminderAt = now;
+    if (speaking) renderVoiceText();
+    else renderThinking();
     return;
   }
   beginFrame();
@@ -249,7 +262,7 @@ void renderArrival() {
   drawCenteredText("dilakukan ya.", 46, 1);
   drawCenteredText("Terima kasih!", 56, 1);
   presentFrame();
-  if (millis() - arrivalStartedAt >= ARRIVAL_DISPLAY_DURATION) {
+  if (now - arrivalReminderAt >= ARRIVAL_DISPLAY_DURATION - ARRIVAL_FACE_DURATION) {
     arrivalActive = false;
     tripArrived = true;
     tripActive = false;

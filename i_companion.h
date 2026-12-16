@@ -20,15 +20,23 @@ String createCompanionPrompt(CompanionType type) {
   prompt += " Konten cocok untuk customer di kendaraan. ";
   prompt += "Jangan pakai markdown, bullet, tanda ---, atau emoji.\n\n";
 
+  // V3.61.0: konten dibacakan suara, jadi minta kalimat utuh yang tidak
+  // menggantung (sebelumnya batas ~100-180 huruf membuat isi terasa terpotong).
+  prompt += "Tulis kalimat lengkap yang enak dibacakan suara, akhiri dengan tanda baca. ";
   if (type == COMPANION_QUIZ) {
-    prompt += "Buat SATU pertanyaan quiz singkat. JANGAN beri jawaban. "
-              "JANGAN beri pilihan A B C. Maks ~100 karakter.";
+    prompt += "Buat SATU pertanyaan kuis pengetahuan umum yang jelas dan lengkap "
+              "(satu kalimat tanya diakhiri tanda tanya), lalu satu kalimat pendek "
+              "mengajak menjawab dengan menahan tombol TALK. JANGAN beri jawaban. "
+              "JANGAN beri pilihan A B C. Maks 170 karakter.";
   } else if (type == COMPANION_TRIVIA) {
-    prompt += "Buat satu trivia menarik singkat. Maks ~180 karakter.";
+    prompt += "Buat satu fakta unik yang menarik dalam 2-3 kalimat utuh: sebutkan "
+              "faktanya lalu jelaskan singkat kenapa atau bagaimana. Maks 280 karakter.";
   } else if (type == COMPANION_HUMOR) {
-    prompt += "Buat satu humor ringan, aman, tidak kasar. Maks ~180 karakter.";
+    prompt += "Buat satu lelucon ringan, aman, tidak kasar, lengkap dengan pembuka dan "
+              "punchline yang jelas di kalimat terakhir (2-4 kalimat). Maks 260 karakter.";
   } else if (type == COMPANION_STORY) {
-    prompt += "Buat cerita pendek menarik. Maks ~500 karakter.";
+    prompt += "Buat cerita pendek yang utuh 5-7 kalimat: ada tokoh, kejadian, dan "
+              "penutup atau pesan di akhir. Jangan berhenti di tengah. Maks 650 karakter.";
   }
 
   if (previousCompanionText.length() > 0) {
@@ -287,36 +295,105 @@ void startCompanion(CompanionType type) {
   }
 }
 
-void finishCompanionGeneration(const String& rawText, CompanionType type) {
+// V3.61.0: label jenis jawaban di zona kuning layar BICARA.
+String companionTalkLabel(CompanionType type) {
+  switch (type) {
+    case COMPANION_QUIZ: return "KUIS";
+    case COMPANION_TRIVIA: return "TRIVIA";
+    case COMPANION_HUMOR: return "HUMOR";
+    case COMPANION_STORY: return "CERITA";
+    default: return companionName(type);
+  }
+}
+
+// V3.61.0: perkiraan waktu baca (sama dengan tempo frasa layar BICARA).
+static unsigned long companionReadMs(const String& t) {
+  unsigned long ms = 500UL + (unsigned long)t.length() * 70UL;
+  for (size_t i = 0; i < t.length(); i++) {
+    const char c = t[i];
+    if (c == '.' || c == ',' || c == '!' || c == '?' || c == ';' || c == ':') ms += 220;
+  }
+  return ms < 2500UL ? 2500UL : ms;
+}
+
+// V3.61.0: jawaban LLM yang terpotong (tanpa tanda baca akhir) dipangkas ke
+// kalimat utuh terakhir supaya tidak terdengar menggantung.
+static String companionCompleteSentence(String t) {
+  t.trim();
+  if (t.length() == 0) return t;
+  const char last = t[t.length() - 1];
+  if (last == '.' || last == '!' || last == '?' || last == '"') return t;
+  int cut = t.lastIndexOf('.');
+  cut = max(cut, t.lastIndexOf('!'));
+  cut = max(cut, t.lastIndexOf('?'));
+  if (cut >= (int)(t.length() / 2)) return t.substring(0, cut + 1);
+  return t + ".";
+}
+
+static void companionStartReading() {
+  companionPlayback = COMPANION_READING;
+  companionStateStart = millis();
+  companionReadUntil = millis() + companionReadMs(companionFullText);
+  roboEyes.resetTalkTiming();
+}
+
+// speakSelf=true : companion meminta voiceTask membacakan teks (Serial T/Q/H/S,
+//                  menu MAU LANJUT?). false: dari jalur suara (tombol TALK),
+//                  voiceProcess() sendiri yang membacakan act.say.
+void finishCompanionGeneration(const String& rawText, CompanionType type, bool speakSelf) {
   String text = cleanCompanionText(rawText);
   if (text.length() == 0) text = fallbackCompanion(type);
 
   if (type == COMPANION_QUIZ) {
-    int answerPos = text.indexOf("Jawaban:");
-    if (answerPos >= 0) {
-      text = text.substring(0, answerPos);
-      text.trim();
+    // V3.61.0: hanya potong bagian jawaban yang eksplisit. Sebelumnya teks
+    // dipotong di kata "jawabannya" sehingga "Coba tebak jawabannya!" hilang.
+    String low = text;
+    low.toLowerCase();
+    static const char* const ANSWER_MARKS[] = { "jawaban:", "jawabannya:", "jawabannya adalah", "jawaban yang benar" };
+    int cutAt = -1;
+    for (const char* mark : ANSWER_MARKS) {
+      const int p = low.indexOf(mark);
+      if (p > 0 && (cutAt < 0 || p < cutAt)) cutAt = p;
     }
-    int answerPos2 = text.indexOf("jawabannya");
-    if (answerPos2 >= 0) {
-      text = text.substring(0, answerPos2);
+    if (cutAt > 0) {
+      text = text.substring(0, cutAt);
       text.trim();
     }
     currentQuizQuestion = text;
     quizWaitingAnswer = true;
   }
+  if (type != COMPANION_CARD) text = companionCompleteSentence(text);
 
   previousCompanionText = text;
+  companionFullText = text;
   buildCompanionPages(text);
   companionPage = 0;
   companionTypedChars = 0;
   companionLastType = millis();
   companionStateStart = millis();
-  companionPlayback = COMPANION_TYPING;
+  companionSpeechSeen = false;
+  companionSpeechStartAt = 0;
   companionActive = true;
   companionGenerating = false;
   endThinkingVisual();
   systemState = STATE_READY;
+
+  const bool canSpeak = volumeLevel > 0 && WiFi.status() == WL_CONNECTED && voiceTaskHandle != NULL;
+  if (!speakSelf) {
+    // Suara datang dari voiceProcess (act.say) tepat setelah ini.
+    if (volumeLevel > 0) companionPlayback = COMPANION_SPEAKING;
+    else companionStartReading();
+  } else if (canSpeak) {
+    companionSpeakText = text;
+    companionPlayback = COMPANION_SPEAKING;
+    xTaskNotify(voiceTaskHandle, 0x04, eSetBits);
+    Serial.printf("[COMPANION] %s dibacakan TTS (%d huruf)\n",
+                  companionTalkLabel(type).c_str(), (int)text.length());
+  } else {
+    companionStartReading();
+    Serial.printf("[COMPANION] %s tanpa suara (%s), mode baca\n", companionTalkLabel(type).c_str(),
+                  volumeLevel == 0 ? "mute" : "offline");
+  }
 
   if (type == COMPANION_HUMOR || type == COMPANION_QUIZ || type == COMPANION_TRIVIA) setEyeMood(EYE_HAPPY);
   else setEyeMood(EYE_DEFAULT);
@@ -337,6 +414,7 @@ void finishCompanion() {
 }
 
 void openCompanionNextMenu(unsigned long delayMs) {
+  companionMenuFromButton = false;
   companionNextMenuPending = true;
   companionNextMenuActive = false;
   companionNextMenuAt = millis() + delayMs;
@@ -348,7 +426,14 @@ void openCompanionNextMenu(unsigned long delayMs) {
   hudSuppressUntil = millis() + HUD_SUPPRESS_DURATION;
 }
 
+// V3.61.0: ACTION tekan singkat membuka menu hiburan langsung (tanpa jeda).
+void openCompanionMenuFromButton() {
+  openCompanionNextMenu(0);
+  companionMenuFromButton = true;
+}
+
 void closeCompanionNextMenu() {
+  companionMenuFromButton = false;
   companionNextMenuActive = false;
   companionNextMenuPending = false;
   companionNextMenuPage = 0;
@@ -377,34 +462,38 @@ void updateCompanionNextMenu() {
   }
 }
 
+
+// V3.61.0: TRIVIA / KUIS / CERITA / HUMOR memakai layar BICARA.
+//  SPEAKING : frasa mengikuti potongan kalimat yang sedang dibacakan TTS
+//             (currentTtsPart), jadi teks tidak lagi mendahului suara.
+//  READING  : tanpa suara (mute/offline), frasa berganti dengan tempo baca.
+//  HOLD     : frasa terakhir ditahan sebentar, mulut tertutup.
+//  Kartu bebas (show=card) selalu menampilkan teks kartunya sendiri.
+static String companionLastShown = "";
+
 void renderCompanion() {
-  beginFrame();
-  String title = companionName(currentCompanion);
-  int titleX = (128 - (int)title.length() * 6) / 2;
-  if (titleX < 0) titleX = 0;
-  gfxText(titleX, 0, title);
-  gfxLine(10, 9, 117, 9);
-  int remaining = companionTypedChars;
-  for (int l = 0; l < MAX_COMPANION_LINES; l++) {
-    String line = companionPages[companionPage][l];
-    if (line.length() == 0) continue;
-    String visible;
-    if (remaining >= (int)line.length()) {
-      visible = line;
-      remaining -= line.length();
-    } else if (remaining > 0) {
-      visible = line.substring(0, remaining);
-      remaining = 0;
+  const String label = companionTalkLabel(currentCompanion);
+  const bool followTts = (currentCompanion != COMPANION_CARD);
+
+  if (companionPlayback == COMPANION_SPEAKING && followTts) {
+    const String part = ttsActive ? stripNonAscii(currentTtsPart) : String();
+    if (part.length() > 0) {
+      companionLastShown = part;
+      roboEyes.renderTalk(label, part, -1, true);
+    } else if (companionLastShown.length() > 0 && companionSpeechSeen) {
+      roboEyes.renderTalk(label, companionLastShown, 100000, false);  // jeda antar kalimat
     } else {
-      visible = "";
+      roboEyes.renderTalk(label, companionFullText, 0, false);  // menunggu suara mulai
     }
-    gfxText(0, 12 + (l * 7), visible);
-    if (visible.length() > 0 && remaining == 0 && companionPlayback == COMPANION_TYPING) {
-      int cursorX = visible.length() * 6;
-      if (cursorX < 126) gfxLine(cursorX, 12 + (l * 7), cursorX, 17 + (l * 7));
-    }
+    return;
   }
-  presentFrame();
+  if (companionPlayback == COMPANION_HOLD && followTts && companionLastShown.length() > 0) {
+    roboEyes.renderTalk(label, companionLastShown, 100000, false);
+    return;
+  }
+  // READING, kartu, atau HOLD setelah mode baca: tempo baca dari awal frasa.
+  companionLastShown = "";
+  roboEyes.renderTalk(label, companionFullText, -1, companionPlayback != COMPANION_HOLD);
 }
 
 // ---------------------------------------------------------------------------
@@ -486,6 +575,8 @@ void companionNextMenuChoose() {
   const int choice = companionNextMenuSel;
   closeCompanionNextMenu();
   Serial.printf("[MENU] pilih %s\n", NEXT_MENU_NAME[choice]);
+  // V3.61.0: menu bisa dibuka saat musik jalan; hentikan musik sebelum ABOT bicara.
+  if (choice <= 3 && musicHasSession()) musicStopForVoice();
   switch (choice) {
     case 0: startCompanion(COMPANION_QUIZ); break;
     case 1: startCompanion(COMPANION_TRIVIA); break;
@@ -501,7 +592,7 @@ void renderCompanionNextMenu() {
   const int sel = constrain(companionNextMenuSel, 0, NEXT_MENU_COUNT - 1);
   beginFrame();
 
-  gfxText(2, 0, "MAU LANJUT?");
+  gfxText(2, 0, companionMenuFromButton ? "PILIH HIBURAN" : "MAU LANJUT?");
   for (int i = 0; i < NEXT_MENU_COUNT; i++) {
     const int x = 88 + i * 7;
     if (i == sel) {
@@ -523,7 +614,7 @@ void renderCompanionNextMenu() {
   }
   nextMenuIcon(sel, 6 + slideX, 17);
   gfxText(38 + slideX, 17, NEXT_MENU_NAME[sel], 2);
-  gfxText(38 + slideX, 38, NEXT_MENU_SUB[sel]);
+  gfxText(38 + slideX, 38, (companionMenuFromButton && sel == 0) ? "tebak soal" : NEXT_MENU_SUB[sel]);
   if ((now / 500) % 2 == 0) gfxFillTriangle(121, 23, 121, 35, 126, 29);
 
   // Baris bawah: petunjuk tombol, atau bar "tahan" saat ACTION ditekan.
@@ -546,32 +637,40 @@ void renderCompanionNextMenu() {
   presentFrame();
 }
 
+// V3.61.0: alur waktu companion mengikuti suara, bukan penghitung ketik 16 ms.
 void updateCompanion() {
   if (!companionActive) return;
-  if (companionPlayback == COMPANION_TYPING) {
-    if (millis() - companionLastType >= TYPING_INTERVAL) {
-      companionLastType = millis();
-      if (companionTypedChars < companionPageTotalChars()) {
-        companionTypedChars++;
+  const unsigned long now = millis();
+
+  if (companionPlayback == COMPANION_SPEAKING) {
+    if (ttsActive && !companionSpeechSeen) {
+      companionSpeechSeen = true;
+      companionSpeechStartAt = now;
+    }
+    if (companionSpeechSeen && !ttsActive && !voicePipelineActive) {
+      // Suara gagal / terputus terlalu cepat -> tampilkan dengan tempo baca.
+      const unsigned long spoke = now - companionSpeechStartAt;
+      if (spoke * 10UL < companionReadMs(companionFullText) * 4UL) {
+        companionStartReading();
       } else {
         companionPlayback = COMPANION_HOLD;
-        companionStateStart = millis();
+        companionStateStart = now;
       }
+    } else if (!companionSpeechSeen && now - companionStateStart > 12000UL && !voicePipelineActive) {
+      Serial.println("[COMPANION] TTS tidak mulai, pakai mode baca");
+      companionSpeakText = "";
+      companionStartReading();
+    }
+  } else if (companionPlayback == COMPANION_READING) {
+    if ((long)(now - companionReadUntil) >= 0 && !ttsActive && !voicePipelineActive) {
+      companionPlayback = COMPANION_HOLD;
+      companionStateStart = now;
     }
   } else if (companionPlayback == COMPANION_HOLD) {
-    unsigned long holdTime = COMPANION_HOLD_DURATION;
-    if (companionPage == companionPageCount - 1) holdTime = COMPANION_FINAL_HOLD;
-    if (millis() - companionStateStart >= holdTime) {
-      if (companionPage < companionPageCount - 1) {
-        companionPage = companionPage + 1;
-        companionTypedChars = 0;
-        companionLastType = millis();
-        companionStateStart = millis();
-        companionPlayback = COMPANION_TYPING;
-      } else {
-        finishCompanion();
-      }
-    }
+    const unsigned long holdTime = (currentCompanion == COMPANION_QUIZ) ? COMPANION_FINAL_HOLD : 2500UL;
+    if (now - companionStateStart >= holdTime) finishCompanion();
+  } else if (companionPlayback == COMPANION_TYPING) {
+    companionStartReading();  // jalur lama: alihkan ke tempo baca
   }
 }
 
@@ -653,7 +752,7 @@ void networkTask(void* parameter) {
         const bool gptOss = activeChatModel.startsWith("openai/gpt-oss");
         requestDoc["model"] = activeChatModel;
         requestDoc["temperature"] = (job == NET_COMPANION) ? 0.8 : 0.3;
-        requestDoc["max_tokens"] = ((job == NET_COMPANION) ? 160 : 100) * (gptOss ? 5 : 1);
+        requestDoc["max_tokens"] = ((job == NET_COMPANION) ? 260 : 100) * (gptOss ? 5 : 1);  // V3.61.0: konten utuh
         if (gptOss) requestDoc["reasoning_effort"] = "low";
 
         JsonArray messages = requestDoc["messages"].to<JsonArray>();
@@ -959,9 +1058,9 @@ void updateHUDLatch() {
   }
 }
 
-// V3.56.0: wajah bicara (mata busur + mulut bergelombang) dan subtitle
-// berjalan dari bagian TTS yang sedang diucapkan.
+// V3.61.0: layar BICARA (mata + mulut buka-tutup + frasa 2-3 kata) dari bagian
+// TTS yang sedang diucapkan; frasa berganti mengikuti perkiraan kecepatan suara.
 void renderVoiceText() {
-  roboEyes.render(FACE_SCENE_TALK, stripNonAscii(currentTtsPart));
+  roboEyes.renderTalk("JAWAB", stripNonAscii(currentTtsPart));
 }
 

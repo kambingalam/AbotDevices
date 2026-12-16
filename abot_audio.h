@@ -23,7 +23,12 @@ constexpr int AMP_SD_PIN = 18;
 constexpr unsigned long AMP_IDLE_OFF_MS = 5000;  // penguat mati setelah 5 s tanpa audio
 
 constexpr int AUDIO_SAMPLE_RATE = 16000;
+// V3.61.0: core 4.x (ESP-IDF 6) menghapus tipe i2s_port_t; port I2S cukup int.
+#if ESP_ARDUINO_VERSION_MAJOR >= 4
+constexpr int AUDIO_MIC_PORT = I2S_NUM_0;
+#else
 constexpr i2s_port_t AUDIO_MIC_PORT = I2S_NUM_0;
+#endif
 
 constexpr int MIC_GAIN = 8;
 constexpr int REC_SECONDS_PSRAM = 20;
@@ -304,7 +309,21 @@ static int splitSpeech(const String& text, String* out, int maxOut) {
   return n;
 }
 
+// V3.61.0: ESP32-audioI2S 4.x mengantre event (termasuk EOF) dan baru
+// mengirimkannya di awal panggilan loop() BERIKUTNYA. Saat sebuah potongan
+// selesai, speakChunk() keluar lewat "!isRunning()" sebelum EOF terkirim, lalu
+// EOF basi itu muncul tepat setelah potongan berikutnya terhubung -> potongan
+// berikutnya langsung dianggap selesai dan dilewati (potongan 2, 4, ... hilang;
+// soal kuis tidak terdengar). Antrean dikosongkan sebelum dan sesudah tiap potongan.
+static void ttsDrainEvents() {
+  for (int i = 0; i < 4; i++) {
+    audioI2S.loop();
+    vTaskDelay(1);
+  }
+}
+
 static bool speakChunk(const String& s) {
+  ttsDrainEvents();
   ttsEof = false;
   ampWake();
   if (!audioI2S.connecttospeech(s.c_str(), "id")) {
@@ -328,6 +347,8 @@ static bool speakChunk(const String& s) {
     if (started && !audioI2S.isRunning()) break;
     vTaskDelay(1);
   }
+  ttsDrainEvents();  // ambil EOF potongan ini sekarang, jangan biarkan basi
+  ttsEof = false;
   return true;
 }
 
