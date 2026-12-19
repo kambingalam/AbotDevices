@@ -191,9 +191,10 @@ bool startNetworkJob(NetworkJob job, const char* taskName,
   networkBusy = true;
   networkJobStartedAt = millis();
   networkJobWasBusy = true;
+  const uint32_t gen = ++networkJobGen;  // V3.61.1
 
   BaseType_t result = xTaskCreatePinnedToCore(
-    networkTask, taskName, 20000, NULL, 1, NULL, 0);
+    networkTask, taskName, 20000, (void*)(uintptr_t)gen, 1, NULL, 0);
   if (result != pdPASS) {
     networkBusy = false;
     return false;
@@ -266,6 +267,7 @@ void startNavigationAI() {
 }
 
 void startCompanion(CompanionType type) {
+  quizClear("hiburan baru");  // V3.61.1: kuis baru akan mengaktifkan lagi
   companionNextMenuActive = false;
   companionNextMenuPending = false;
   companionNextMenuDelayMs = 350;
@@ -361,6 +363,7 @@ void finishCompanionGeneration(const String& rawText, CompanionType type, bool s
     }
     currentQuizQuestion = text;
     quizWaitingAnswer = true;
+    quizAskedAt = millis();
   }
   if (type != COMPANION_CARD) text = companionCompleteSentence(text);
 
@@ -582,7 +585,10 @@ void companionNextMenuChoose() {
     case 1: startCompanion(COMPANION_TRIVIA); break;
     case 2: startCompanion(COMPANION_STORY); break;
     case 3: startCompanion(COMPANION_HUMOR); break;
-    case 4: musicRequestPost(MCMD_PLAY, "", ""); break;
+    case 4:
+      quizClear("pilih musik");
+      musicRequestPost(MCMD_PLAY, "", "");
+      break;
     default: break;  // SELESAI
   }
 }
@@ -698,6 +704,8 @@ void handleQuizAnswer(char cmd) {
 
 void networkTask(void* parameter) {
   {
+    const uint32_t myGen = (uint32_t)(uintptr_t)parameter;  // V3.61.1
+    const unsigned long jobStart = millis();
     NetworkJob job = networkJob;
     String prompt = networkPrompt;
     String response = "";
@@ -706,6 +714,8 @@ void networkTask(void* parameter) {
 
     if (job == NET_OSRM) {
       for (int attempt = 1; attempt <= 3; attempt++) {
+        // V3.61.1: jangan mencoba ulang bila sudah lama, supaya job selesai < 45 s.
+        if (attempt > 1 && millis() - jobStart > NET_JOB_SOFT_LIMIT_MS) break;
         HTTPClient http;
         http.setTimeout(12000);
         http.useHTTP10(true);
@@ -725,6 +735,7 @@ void networkTask(void* parameter) {
     } else if (job == NET_WEATHER) {
       WiFiClientSecure client;
       client.setCACert(ROOT_CA_BUNDLE);
+      client.setHandshakeTimeout(NET_TLS_HANDSHAKE_S);  // V3.61.1 (bawaan 120 s)
       HTTPClient http;
       http.setTimeout(8000);
       if (http.begin(client, WEATHER_URL)) {
@@ -738,6 +749,7 @@ void networkTask(void* parameter) {
     } else if (job == NET_NAVIGATION_AI || job == NET_COMPANION) {
       WiFiClientSecure client;
       client.setCACert(ROOT_CA_BUNDLE);
+      client.setHandshakeTimeout(NET_TLS_HANDSHAKE_S);  // V3.61.1 (bawaan 120 s)
       HTTPClient http;
       http.setTimeout(CHAT_TIMEOUT_MS);
 
@@ -788,11 +800,20 @@ void networkTask(void* parameter) {
       }
     }
 
-    networkResponse = response;
-    networkHttpCode = httpCode;
-    networkSuccess = success;
-    networkDone = true;
-    networkBusy = false;
+    // V3.61.1: tulis hasil di bawah kunci, dan hanya bila job ini masih yang aktif.
+    // Job yang sudah dilepas paksa oleh loop() tidak boleh menimpa job berikutnya.
+    {
+      StateLock lock;
+      if (myGen == networkJobGen) {
+        networkResponse = response;
+        networkHttpCode = httpCode;
+        networkSuccess = success;
+        networkDone = true;
+        networkBusy = false;
+      } else {
+        Serial.printf("[NET] hasil job lama dibuang (gen %u, aktif %u)\n", (unsigned)myGen, (unsigned)networkJobGen);
+      }
+    }
   }
   vTaskDelete(NULL);
 }

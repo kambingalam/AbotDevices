@@ -283,6 +283,13 @@ void loop() {
       abotLog("WARN", "HP terputus (timeout)");
     }
 
+    // V3.61.1: soal kuis yang tidak dijawab kedaluwarsa, supaya perintah suara
+    // biasa tidak lagi dianggap jawaban kuis.
+    if (quizWaitingAnswer && !listeningActive && !voicePipelineActive &&
+        millis() - quizAskedAt > QUIZ_ANSWER_WINDOW_MS) {
+      quizClear("tidak dijawab 3 menit");
+    }
+
     if (thinkingDemoUntil > 0 && millis() >= thinkingDemoUntil) {
       thinkingDemoUntil = 0;
       endThinkingVisual();
@@ -300,6 +307,7 @@ void loop() {
       networkJobWasBusy = false;
     } else if (networkJobWasBusy && millis() - networkJobStartedAt > 45000UL) {
       abotLog("ERR", "Network job hang >45s, force-release");
+      networkJobGen++;  // V3.61.1: hasil task lama nanti dibuang
       networkBusy = false;
       networkDone = false;
       networkJobWasBusy = false;

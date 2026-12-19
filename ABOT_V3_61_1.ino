@@ -1,6 +1,6 @@
 /*
   ============================================================================
-   OJOL ASSISTEN (ABOT) V3.61.0 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
+   OJOL ASSISTEN (ABOT) V3.61.1 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
   ============================================================================
    Fungsi    : Display navigasi + AI companion + voice chat + Music Player
    Target    : ESP32-S3 N16R8 (16 MB flash, OPI PSRAM) + OLED SSD1306 128x64 (I2C)
@@ -13,6 +13,21 @@
                CFG?  |  CFG CLEAR
    Library   : U8g2, FluxGarage RoboEyes, ArduinoJson (v7), PubSubClient,
                ESP32-audioI2S
+
+   V3.61.1 PERUBAHAN (perbaikan bug + performa, dasar 3.61.0):
+     • Bug: status kuis menggantung. Soal yang tidak dijawab membuat perintah
+       suara pendek (volume, stop musik) dikirim ke LLM, kata "ulang" membaca
+       soal lama, dan saat offline semua ucapan dianggap jawaban kuis. Kini
+       status kuis direset saat hiburan lain / musik dimulai dan kedaluwarsa
+       3 menit setelah soal muncul.
+     • Bug: job jaringan yang dilepas paksa (>45 s) bisa menulis hasilnya ke job
+       berikutnya. Kini tiap job punya nomor generasi; hasil job lama dibuang.
+       Handshake TLS cuaca/companion dibatasi 10 s, OSRM berhenti mencoba ulang
+       setelah 30 s.
+     • Bug: connect MQTT (di loop) tanpa batas handshake TLS (bawaan 120 s)
+       bisa membekukan tombol dan memicu watchdog 15 s. Kini dibatasi 8 s.
+     • Performa: saat tidur layar dirender ~15 fps (dulu ~62 fps karena animasi
+       tidur selalu berubah). Animasi berbasis waktu, tampilan tetap sama.
 
    V3.61.0 PERUBAHAN (tampilan OLED kuning-biru, dasar 3.60.0):
      • Mesin wajah v3 (abot_face.h): wajah selalu utuh di zona biru (y >= 18),

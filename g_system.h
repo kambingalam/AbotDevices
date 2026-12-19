@@ -23,6 +23,7 @@ static void clearScreensForAction() {
 void startActionMusicToggle() {
   if (listeningActive || voicePipelineActive) return;
   clearScreensForAction();
+  quizClear("musik");  // V3.61.1
   musicRequestPost(MCMD_TOGGLE, "", "");
   Serial.println("[BUTTON ACTION] HOLD -> MUSIK");
 }

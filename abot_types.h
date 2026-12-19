@@ -112,6 +112,7 @@ const char* MQTT_TOPIC_BASE_DEFAULT = "abot/wokwi/477375325542330369/v337";
 char MQTT_TOPIC_COMMAND[112] = "abot/wokwi/477375325542330369/v337/command";
 char MQTT_TOPIC_STATUS[112] = "abot/wokwi/477375325542330369/v337/status";
 const unsigned long MQTT_RECONNECT_INTERVAL_MS = 5000;
+constexpr unsigned long MQTT_TLS_HANDSHAKE_S = 8;  // V3.61.1: < watchdog loop 15 s
 const size_t MQTT_PACKET_BUFFER_SIZE = 10000;
 
 // ===========================================================================
@@ -265,6 +266,15 @@ unsigned long companionReadUntil = 0;
 
 bool quizWaitingAnswer = false;
 String currentQuizQuestion = "";
+// V3.61.1: status kuis tidak lagi menggantung. Direset saat hiburan lain / musik
+// dimulai, dan kedaluwarsa sendiri bila soal tidak dijawab dalam 3 menit.
+unsigned long quizAskedAt = 0;
+constexpr unsigned long QUIZ_ANSWER_WINDOW_MS = 180000UL;
+inline void quizClear(const char* why) {
+  if (!quizWaitingAnswer) return;
+  quizWaitingAnswer = false;
+  Serial.printf("[KUIS] status kuis dihapus (%s)\n", why);
+}
 
 bool companionNextMenuActive = false;
 bool companionNextMenuPending = false;
@@ -379,6 +389,11 @@ uint32_t activeCompanionRequestId = 0;
 uint32_t companionRequestCounter = 0;
 unsigned long networkJobStartedAt = 0;
 bool networkJobWasBusy = false;
+// V3.61.1: nomor generasi job jaringan. Task hanya boleh menulis hasil bila
+// generasinya masih aktif; job yang dilepas paksa (>45 s) hasilnya dibuang.
+volatile uint32_t networkJobGen = 0;
+constexpr unsigned long NET_JOB_SOFT_LIMIT_MS = 30000UL;  // OSRM berhenti mencoba ulang
+constexpr unsigned long NET_TLS_HANDSHAKE_S = 10;         // batas handshake TLS job jaringan
 
 WeatherData weatherData;
 WeatherData cityWeather;

@@ -11,6 +11,9 @@ void mqttBegin() {
   mqttClient.setCallback(mqttCallback);
   mqttClient.setSocketTimeout(1);
   mqttNetworkClient.setTimeout(1);
+  // V3.61.1: connect MQTT berjalan di loop(); handshake TLS bawaan 120 s bisa
+  // membekukan tombol dan memicu watchdog 15 s saat sinyal lemah.
+  mqttNetworkClient.setHandshakeTimeout(MQTT_TLS_HANDSHAKE_S);
   mqttClient.setKeepAlive(15);
 
   if (!mqttClient.setBufferSize(MQTT_PACKET_BUFFER_SIZE)) {

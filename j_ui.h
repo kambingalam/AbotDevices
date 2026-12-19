@@ -143,11 +143,16 @@ void updateDisplay() {
 constexpr TickType_t DISPLAY_PERIOD_ACTIVE = pdMS_TO_TICKS(16);
 constexpr TickType_t DISPLAY_PERIOD_IDLE = pdMS_TO_TICKS(40);
 constexpr unsigned long DISPLAY_IDLE_AFTER_MS = 1000;
+// V3.61.1: animasi tidur selalu berubah sedikit (napas + Zzz), sehingga mode
+// 25 fps tidak pernah aktif dan layar dirender ~62 fps walau hanya ~6 fps yang
+// terkirim. Saat tidur cukup ~15 fps; animasinya berbasis waktu, jadi tetap sama.
+constexpr TickType_t DISPLAY_PERIOD_SLEEP = pdMS_TO_TICKS(66);
 
 void displayRenderTask(void* pvParameters) {
   gfxPerf.windowStartMs = millis();
   for (;;) {
-    const TickType_t period = (millis() - gfxPerf.lastChangeMs > DISPLAY_IDLE_AFTER_MS)
+    const TickType_t period = sleepModeActive ? DISPLAY_PERIOD_SLEEP
+                              : (millis() - gfxPerf.lastChangeMs > DISPLAY_IDLE_AFTER_MS)
                                 ? DISPLAY_PERIOD_IDLE
                                 : DISPLAY_PERIOD_ACTIVE;
     const TickType_t frameStart = xTaskGetTickCount();

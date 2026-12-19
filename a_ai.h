@@ -585,6 +585,7 @@ static void voiceApply(const VoiceAct& act) {
   else if (s == "weather") showWeatherView(act.customWeather);
   else if (s == "music") {
     voiceClearScreens();
+    quizClear("musik");  // V3.61.1
     musicPostFromAct(act.music, act.query, act.genre);
   } else if (s == "usage") handleCommand('U');
   else if (s == "intro") {
