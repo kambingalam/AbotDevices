@@ -413,6 +413,10 @@ void cfgHandleLine(String line) {
                   cfgWifiPass.length() ? "OK" : "KOSONG",
                   cfgAuthToken.length() ? "OK" : "KOSONG",
                   cfgTopic.length() ? "CUSTOM" : "DEFAULT (publik di GitHub!)");
+    // V3.62.0: URL Worker boleh dicetak (bukan rahasia), kuncinya tidak.
+    Serial.printf("[CFG] tts=%s | ttskey=%s\n",
+                  cfgTtsUrl.length() ? cfgTtsUrl.c_str() : "KOSONG (Google saja)",
+                  cfgTtsKey.length() ? "OK" : "KOSONG");
     return;
   }
 
@@ -426,6 +430,8 @@ void cfgHandleLine(String line) {
     cfgWifiPass = "";
     cfgAuthToken = "";
     cfgTopic = "";
+    cfgTtsUrl = "";
+    cfgTtsKey = "";
     cfgWifiChanged = true;
     modelChecked = false;
     mqttApplyTopicNow();
@@ -436,7 +442,7 @@ void cfgHandleLine(String line) {
   // SET <kunci>=<nilai>
   int eq = line.indexOf('=');
   if (!line.startsWith("SET ") || eq < 5) {
-    Serial.println("[CFG] Format: SET groq=... | SET ssid=... | SET pass=... | SET auth=... | SET topic=... | CFG? | CFG CLEAR");
+    Serial.println("[CFG] Format: SET groq=... | SET ssid=... | SET pass=... | SET auth=... | SET topic=... | SET tts=... | SET ttskey=... | CFG? | CFG CLEAR");
     return;
   }
   String k = line.substring(4, eq);
@@ -491,8 +497,36 @@ void cfgHandleLine(String line) {
       topicChanged = true;
       Serial.println("[CFG] Topik MQTT tersimpan. Samakan dengan pengaturan di aplikasi HP.");
     }
+  } else if (k == "tts") {  // V3.62.0: URL Cloudflare Worker TTS Edge, "off" = Google saja
+    if (v == "off") {
+      p.remove("tts");
+      cfgTtsUrl = "";
+      Serial.println("[CFG] TTS Edge dimatikan, pakai Google TTS");
+    } else if (!v.startsWith("https://") || v.length() < 16 || v.indexOf(' ') >= 0) {
+      Serial.println("[CFG] URL TTS harus https://... tanpa spasi (mis. https://abot-tts.nama.workers.dev)");
+    } else {
+      while (v.endsWith("/")) v.remove(v.length() - 1);
+      p.putString("tts", v);
+      cfgTtsUrl = v;
+      ttsEdgeReset();
+      Serial.println("[CFG] URL TTS Edge tersimpan");
+    }
+  } else if (k == "ttskey") {
+    bool okK = v.length() >= 8 && v.length() <= 64;
+    for (size_t i = 0; okK && i < v.length(); i++) {
+      const char c = v[i];
+      okK = isalnum((unsigned char)c) || c == '_' || c == '-';
+    }
+    if (!okK) {
+      Serial.println("[CFG] Kunci TTS: 8-64 karakter (huruf, angka, _ -)");
+    } else {
+      p.putString("ttskey", v);
+      cfgTtsKey = v;
+      ttsEdgeReset();
+      Serial.println("[CFG] Kunci TTS tersimpan");
+    }
   } else {
-    Serial.println("[CFG] Kunci tidak dikenal (groq / ssid / pass / auth / topic)");
+    Serial.println("[CFG] Kunci tidak dikenal (groq / ssid / pass / auth / topic / tts / ttskey)");
   }
   p.end();
   if (topicChanged) mqttApplyTopicNow();

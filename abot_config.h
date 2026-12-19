@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 // Build flags
 // ---------------------------------------------------------------------------
-#define FW_VERSION "3.61.1"
+#define FW_VERSION "3.62.0"
 // V3.57.0: QR di layar SETUP (maks. ~50 karakter agar muat QR versi 3).
 // V3.59.0: link pendek yang muat QR versi 1 (21x21) digambar utuh di area
 // biru sehingga tidak terpotong celah kuning-biru dan mudah dipindai:
@@ -65,6 +65,9 @@ String cfgWifiSsid = "";
 String cfgWifiPass = "";
 String cfgAuthToken = "";
 String cfgTopic = "";  // basis topik MQTT, kosong = default
+// V3.62.0: TTS Edge lewat Cloudflare Worker (kosong = Google TTS saja).
+String cfgTtsUrl = "";  // mis. https://abot-tts.namakamu.workers.dev
+String cfgTtsKey = "";  // sama dengan ABOT_KEY di Worker
 volatile bool cfgWifiChanged = false;
 
 void cfgLoad() {
@@ -75,6 +78,8 @@ void cfgLoad() {
   cfgWifiPass  = p.getString("pass", "");
   cfgAuthToken = p.getString("auth", "");
   cfgTopic     = p.getString("topic", "");
+  cfgTtsUrl    = p.getString("tts", "");
+  cfgTtsKey    = p.getString("ttskey", "");
   p.end();
 }
 

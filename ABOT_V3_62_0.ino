@@ -1,6 +1,6 @@
 /*
   ============================================================================
-   OJOL ASSISTEN (ABOT) V3.61.1 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
+   OJOL ASSISTEN (ABOT) V3.62.0 — VOICE AI CHATBOT + LAYAR DINAMIS + MUSIK
   ============================================================================
    Fungsi    : Display navigasi + AI companion + voice chat + Music Player
    Target    : ESP32-S3 N16R8 (16 MB flash, OPI PSRAM) + OLED SSD1306 128x64 (I2C)
@@ -13,6 +13,16 @@
                CFG?  |  CFG CLEAR
    Library   : U8g2, FluxGarage RoboEyes, ArduinoJson (v7), PubSubClient,
                ESP32-audioI2S
+
+   V3.62.0 PERUBAHAN (suara Edge, dasar 3.61.1):
+     • TTS baru: suara Microsoft Edge (id-ID Gadis/Ardi) lewat Cloudflare Worker
+       milik sendiri. Diatur lewat Serial: SET tts=https://... dan SET ttskey=...
+       (SET tts=off = kembali ke Google). Tanpa pengaturan, ABOT tetap Google.
+     • Edge dicoba dulu per potongan (kalimat digabung sampai +-220 huruf, jadi
+       permintaan lebih sedikit). Bila Edge tidak mulai dalam 7 s, potongan yang
+       sama langsung dibacakan Google (dipecah <= 100 huruf seperti dulu).
+     • Edge gagal 2x berturut-turut -> Google dipakai 10 menit, lalu Edge dicoba lagi.
+     • Kode Worker: folder ABOT_TTS_Edge_Worker (worker.js + panduan).
 
    V3.61.1 PERUBAHAN (perbaikan bug + performa, dasar 3.61.0):
      • Bug: status kuis menggantung. Soal yang tidak dijawab membuat perintah

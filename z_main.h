@@ -127,6 +127,8 @@ void setup() {
                 cfgWifiSsid.length() ? "OK" : "KOSONG",
                 cfgWifiPass.length() ? "OK" : "KOSONG",
                 cfgAuthToken.length() ? "OK" : "KOSONG");
+  Serial.printf("[CFG] TTS: %s\n", (cfgTtsUrl.length() && cfgTtsKey.length())
+                                      ? "Edge (cadangan Google)" : "Google");
   if (cfgGroqKey.length() == 0) {
     Serial.println("[CFG] Key Groq belum diatur. Kirim lewat Serial: SET groq=gsk_...");
   }

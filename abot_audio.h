@@ -290,15 +290,18 @@ static String groqTranscribe(const int16_t* pcm, size_t samples) {
 // ===========================================================================
 //  TTS
 // ===========================================================================
-static int splitSpeech(const String& text, String* out, int maxOut) {
+// V3.62.0: panjang potongan diatur pemanggil. Google: maks 100 huruf (batas
+// layanan). Edge: kalimat digabung sampai +-220 huruf -> permintaan lebih sedikit.
+static int splitSpeech(const String& text, String* out, int maxOut,
+                       size_t minSentence = 25, size_t maxLen = 100) {
   int n = 0;
   String cur = "";
   for (size_t i = 0; i < text.length() && n < maxOut; i++) {
     char c = text[i];
     cur += c;
     bool endSent = (c == '.' || c == '!' || c == '?' || c == '\n');
-    bool tooLong = (cur.length() >= 90 && c == ' ') || cur.length() >= 100;
-    if ((endSent && cur.length() >= 25) || tooLong) {
+    bool tooLong = (cur.length() >= maxLen - 10 && c == ' ') || cur.length() >= maxLen;
+    if ((endSent && cur.length() >= minSentence) || tooLong) {
       cur.trim();
       if (cur.length()) out[n++] = cur;
       cur = "";
@@ -307,6 +310,62 @@ static int splitSpeech(const String& text, String* out, int maxOut) {
   cur.trim();
   if (cur.length() && n < maxOut) out[n++] = cur;
   return n;
+}
+
+// ---------------------------------------------------------------------------
+//  V3.62.0: TTS Edge (suara Microsoft Gadis/Ardi) lewat Cloudflare Worker.
+//  Edge dicoba dulu; bila gagal mulai, potongan yang sama dibacakan Google.
+//  Gagal 2x berturut-turut -> Edge dilewati 10 menit (tanpa jeda menunggu).
+// ---------------------------------------------------------------------------
+constexpr unsigned long TTS_EDGE_START_MS = 7000;      // Worker menunggu Edge maks 5 s
+constexpr unsigned long TTS_EDGE_PAUSE_MS = 600000UL;  // 10 menit
+constexpr int TTS_EDGE_FAIL_LIMIT = 2;
+static int ttsEdgeFails = 0;
+static unsigned long ttsEdgeOffSince = 0;  // 0 = Edge aktif
+
+static void ttsEdgeReset() {
+  ttsEdgeFails = 0;
+  ttsEdgeOffSince = 0;
+}
+
+static bool ttsEdgeAvailable() {
+  if (cfgTtsUrl.length() == 0 || cfgTtsKey.length() == 0) return false;
+  if (ttsEdgeOffSince != 0) {
+    if (millis() - ttsEdgeOffSince < TTS_EDGE_PAUSE_MS) return false;
+    Serial.println("[TTS] Edge dicoba lagi");
+    ttsEdgeReset();
+  }
+  return true;
+}
+
+static void ttsEdgeResult(bool ok) {
+  if (ok) {
+    ttsEdgeFails = 0;
+    return;
+  }
+  if (++ttsEdgeFails >= TTS_EDGE_FAIL_LIMIT) {
+    ttsEdgeOffSince = millis();
+    if (ttsEdgeOffSince == 0) ttsEdgeOffSince = 1;
+    Serial.println("[TTS] Edge gagal berulang -> Google TTS selama 10 menit");
+  }
+}
+
+// Percent-encoding UTF-8 untuk parameter URL (huruf, angka, - _ . ~ dibiarkan).
+static String ttsUrlEncode(const String& s) {
+  static const char HEX_CHARS[] = "0123456789ABCDEF";
+  String out;
+  out.reserve(s.length() * 3);
+  for (size_t i = 0; i < s.length(); i++) {
+    const uint8_t c = (uint8_t)s[i];
+    if (isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+      out += (char)c;
+    } else {
+      out += '%';
+      out += HEX_CHARS[c >> 4];
+      out += HEX_CHARS[c & 15];
+    }
+  }
+  return out;
 }
 
 // V3.61.0: ESP32-audioI2S 4.x mengantre event (termasuk EOF) dan baru
@@ -322,14 +381,24 @@ static void ttsDrainEvents() {
   }
 }
 
-static bool speakChunk(const String& s) {
+// Memutar satu potongan. viaEdge=true: MP3 dari Worker; false: Google TTS.
+// Hasil false = audio TIDAK sempat mulai (boleh dicoba lewat jalur lain).
+static bool speakChunk(const String& s, bool viaEdge = false) {
   ttsDrainEvents();
   ttsEof = false;
   ampWake();
-  if (!audioI2S.connecttospeech(s.c_str(), "id")) {
-    Serial.println("[TTS] connecttospeech gagal");
+  bool connected;
+  if (viaEdge) {
+    const String url = cfgTtsUrl + "/tts?k=" + ttsUrlEncode(cfgTtsKey) + "&text=" + ttsUrlEncode(s);
+    connected = audioI2S.connecttohost(url.c_str());
+  } else {
+    connected = audioI2S.connecttospeech(s.c_str(), "id");
+  }
+  if (!connected) {
+    Serial.printf("[TTS] %s gagal terhubung\n", viaEdge ? "Edge" : "Google");
     return false;
   }
+  const unsigned long startLimit = viaEdge ? TTS_EDGE_START_MS : 6000;
   const unsigned long t0 = millis();
   bool started = false;
   while (millis() - t0 < 35000) {
@@ -340,8 +409,11 @@ static bool speakChunk(const String& s) {
       audioI2S.stopSong();
       return true;
     }
-    if (!started && millis() - t0 > 6000) {
-      Serial.println("[TTS] tidak mulai");
+    if (!started && millis() - t0 > startLimit) {
+      Serial.printf("[TTS] %s tidak mulai\n", viaEdge ? "Edge" : "Google");
+      audioI2S.stopSong();
+      ttsDrainEvents();
+      ttsEof = false;
       return false;
     }
     if (started && !audioI2S.isRunning()) break;
@@ -361,9 +433,11 @@ static bool speakText(const String& text) {
   }
   if (text.length() == 0) return false;
 
+  // V3.62.0: Edge dulu (potongan panjang), Google sebagai cadangan.
+  const bool edge = ttsEdgeAvailable();
   String parts[12];
-  int n = splitSpeech(text, parts, 12);
-  Serial.printf("[TTS] Speak %d bagian\n", n);
+  int n = edge ? splitSpeech(text, parts, 12, 120, 220) : splitSpeech(text, parts, 12);
+  Serial.printf("[TTS] Speak %d bagian (%s)\n", n, edge ? "Edge" : "Google");
 
   ttsActive = true;
   ttsStop = false;
@@ -375,7 +449,25 @@ static bool speakText(const String& text) {
       StateLock lock;
       currentTtsPart = parts[i];
     }
-    if (speakChunk(parts[i])) ok = true;
+    if (edge && ttsEdgeAvailable()) {
+      const bool edgeOk = speakChunk(parts[i], true);
+      ttsEdgeResult(edgeOk);
+      if (edgeOk) {
+        ok = true;
+        continue;
+      }
+      Serial.println("[TTS] cadangan: Google TTS");
+    }
+    // Google: potongan panjang dipecah lagi menjadi <= 100 huruf.
+    String sub[6];
+    const int m = splitSpeech(parts[i], sub, 6);
+    for (int j = 0; j < m && !ttsStop; j++) {
+      if (m > 1) {
+        StateLock lock;
+        currentTtsPart = sub[j];
+      }
+      if (speakChunk(sub[j])) ok = true;
+    }
   }
 
   vTaskDelay(pdMS_TO_TICKS(500));
