@@ -13,9 +13,15 @@ String personalityInstruction() {
   }
 }
 
+// V3.62.0 (L2): naik setiap konten companion baru, supaya kalimat terakhir
+// konten sebelumnya tidak sempat tampil sebelum suara konten baru terdengar.
+static uint32_t companionTextGen = 0;
+
 String createCompanionPrompt(CompanionType type) {
   String prompt = "Kamu adalah Abot, AI Travel Companion di helm ojol. ";
   prompt += personalityInstruction();
+  prompt += " ";
+  prompt += ABOT_SPEECH_STYLE;  // V3.62.0 (K1)
   prompt += abotPromptHint();
   prompt += " Konten cocok untuk customer di kendaraan. ";
   prompt += "Jangan pakai markdown, bullet, tanda ---, atau emoji.\n\n";
@@ -24,7 +30,7 @@ String createCompanionPrompt(CompanionType type) {
   // menggantung (sebelumnya batas ~100-180 huruf membuat isi terasa terpotong).
   prompt += "Tulis kalimat lengkap yang enak dibacakan suara, akhiri dengan tanda baca. ";
   if (type == COMPANION_QUIZ) {
-    prompt += "Buat SATU pertanyaan kuis pengetahuan umum yang jelas dan lengkap "
+    prompt += "Buat SATU pertanyaan kuis pengetahuan umum yang menarik (bukan hitungan sepele), jelas, dan lengkap "
               "(satu kalimat tanya diakhiri tanda tanya), lalu satu kalimat pendek "
               "mengajak menjawab dengan menahan tombol TALK. JANGAN beri jawaban. "
               "JANGAN beri pilihan A B C. Maks 170 karakter.";
@@ -369,6 +375,7 @@ void finishCompanionGeneration(const String& rawText, CompanionType type, bool s
 
   previousCompanionText = text;
   companionFullText = text;
+  companionTextGen++;  // V3.62.0 (L2)
   buildCompanionPages(text);
   companionPage = 0;
   companionTypedChars = 0;
@@ -477,6 +484,11 @@ static String companionLastShown = "";
 void renderCompanion() {
   const String label = companionTalkLabel(currentCompanion);
   const bool followTts = (currentCompanion != COMPANION_CARD);
+  static uint32_t shownGen = 0;
+  if (shownGen != companionTextGen) {  // V3.62.0 (L2): buang kalimat konten lama
+    shownGen = companionTextGen;
+    companionLastShown = "";
+  }
 
   if (companionPlayback == COMPANION_SPEAKING && followTts) {
     const String part = ttsActive ? stripNonAscii(currentTtsPart) : String();
@@ -486,7 +498,8 @@ void renderCompanion() {
     } else if (companionLastShown.length() > 0 && companionSpeechSeen) {
       roboEyes.renderTalk(label, companionLastShown, 100000, false);  // jeda antar kalimat
     } else {
-      roboEyes.renderTalk(label, companionFullText, 0, false);  // menunggu suara mulai
+      // V3.62.0 (L2): menunggu suara mulai -> belum ada teks, mulut tertutup.
+      roboEyes.renderTalk(label, "...", 100000, false);
     }
     return;
   }

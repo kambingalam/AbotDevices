@@ -37,7 +37,11 @@ static void audioInstallCallbacks() {
         }
         break;
       case Audio::evt_info:
-        if (m.msg) Serial.printf("[AUDIO] %s\n", m.msg);
+        if (m.msg) {
+          Serial.printf("[AUDIO] %s\n", m.msg);
+          // V3.62.0 (L2): MP3 TTS mulai didekode = suara mulai terdengar.
+          if (ttsActive && strncmp(m.msg, "syncword found", 14) == 0) ttsAudioHeard = true;
+        }
         break;
       default:
         break;

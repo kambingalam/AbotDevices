@@ -158,12 +158,24 @@ static String buildContext() {
   return c;
 }
 
+// V3.62.0 (K1): gaya bicara manusiawi dan tidak lebay. Dipakai juga oleh
+// prompt companion (KUIS/TRIVIA/HUMOR/CERITA) di i_companion.h.
+static const char* const ABOT_SPEECH_STYLE =
+  "Gaya bicara: seperti teman ngobrol orang Indonesia sungguhan, bukan robot, penyiar, atau CS. "
+  "Pakai bahasa lisan sehari-hari yang wajar (aku/kamu), kalimat pendek, langsung ke inti. "
+  "Partikel seperti sih, kok, aja, nih, gitu, kan boleh dipakai secukupnya, jangan di tiap kalimat. "
+  "Boleh blak-blakan, nyeletuk, atau ngeledek tipis kalau pas, tapi tetap peduli. "
+  "Jangan lebay: hindari tanda seru beruntun, kata wow, wah, yuk, atau semangat yang diulang-ulang, "
+  "pujian berlebihan, pembuka basa-basi (Tentu!, Baik!, Pertanyaan bagus) dan penutup template "
+  "(Ada lagi yang bisa dibantu?). Jangan memaki, jangan kasar berat, jangan menyinggung SARA. "
+  "Variasikan awal kalimat, jangan selalu dibuka dengan sapaan. ";
+
 static String buildSystemPrompt(const String& extra) {
   String p;
-  p.reserve(2200);
-  p += "Kamu Abot, asisten suara berupa robot bermata di helm driver ojol. "
-       "Bicara bahasa Indonesia yang santai, hangat, dan ekspresif. "
-       "Jawab SEMUA permintaan pengguna: pertanyaan umum, saran, hitungan, ngobrol, candaan, "
+  p.reserve(3000);
+  p += "Kamu Abot, asisten suara berupa robot bermata di helm driver ojol. Bicara bahasa Indonesia. ";
+  p += ABOT_SPEECH_STYLE;  // V3.62.0 (K1)
+  p += "Jawab SEMUA permintaan pengguna: pertanyaan umum, saran, hitungan, ngobrol, candaan, "
        "bahkan akting suara. Ikuti gaya yang diminta pengguna (misal terkejut, lucu, formal).\n"
        "Balas HANYA satu objek JSON tanpa teks lain, dengan field:\n"
        "say: kalimat yang dibacakan suara. Tanpa emoji dan markdown, enak diucapkan, "
@@ -200,7 +212,8 @@ static String buildSystemPrompt(const String& extra) {
        "(tulisan, daftar, angka, hasil hitungan, ringkasan, kata-kata) walau tidak ada di daftar. "
        "Kalau pengguna minta tampilan tertentu, pilih show yang sesuai (misal tampilkan peta -> map). "
        "Kalau tidak perlu tampilan pakai none. Untuk quiz, say berisi pertanyaan lalu ajak pengguna "
-       "menjawab, jangan bocorkan jawabannya. Transkrip suara bisa salah dengar, tebak maksud yang "
+       "menjawab, jangan bocorkan jawabannya. Soal kuis harus menarik (pengetahuan umum, Indonesia, "
+       "dunia jalanan dan ojol), bukan hitungan sepele. Transkrip suara bisa salah dengar, tebak maksud yang "
        "paling masuk akal. Jangan mengarang data jam, cuaca, atau rute, pakai data di bawah. "
        "Kamu belum punya data GPS lokasi saat ini.\n"
        "Data saat ini:";
@@ -547,10 +560,10 @@ static CharacterEmotion moodFromString(const String& m) {
   return CHARACTER_HAPPY;
 }
 
-static void voiceApply(const VoiceAct& act) {
+// V3.62.0 (L2): volume diterapkan SEBELUM bicara (unmute harus terdengar),
+// sedangkan tampilan (voiceApply) baru saat suara pertama terdengar.
+static void voiceApplyVolume(const VoiceAct& act) {
   StateLock lock;
-  markUserActivity();
-
   if (act.volume == "up") audioVolumeStep(+1);
   else if (act.volume == "down") audioVolumeStep(-1);
   else if (act.volume == "mute") {
@@ -558,6 +571,11 @@ static void voiceApply(const VoiceAct& act) {
   } else if (act.volume == "unmute") {
     if (volumeLevel == 0) audioSetVolume(volumeBeforeMute > 0 ? volumeBeforeMute : 3);
   }
+}
+
+static void voiceApply(const VoiceAct& act) {
+  StateLock lock;
+  markUserActivity();
 
   const String& s = act.show;
   const String body = act.card.length() ? act.card : act.say;

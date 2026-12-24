@@ -23,6 +23,10 @@ void onLinkRoute(JsonDocument& doc) {
   routePointCount = 0;
   size_t i = 0;
   for (JsonArray c : coords) {
+    if (c.size() < 2) {  // V3.62.0: titik rusak (bukan [lon, lat]) dilewati
+      i++;
+      continue;
+    }
     bool isLast = (i == total - 1);
     if ((i % routeStride) == 0 || isLast) {
       int slot = (routePointCount < MAX_ROUTE_POINTS)

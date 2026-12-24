@@ -182,6 +182,7 @@ bool mqttEnsureConnected() {
 
   Serial.println("[MQTT] Connected");
   mqttBackoffMs = MQTT_RECONNECT_INTERVAL_MS;
+  authMqtt = false;  // V3.62.0: sesi baru -> app AUTH ulang setelah menerima "online"
   if (!mqttClient.subscribe(MQTT_TOPIC_COMMAND, 0)) {
     Serial.println("[MQTT] Subscribe FAILED");
   }
@@ -578,16 +579,16 @@ static void tlsSelfTest() {
 }
 
 void linkDispatchLine(const String& line) {
-  if (line == "TLS?" && !dispatchFromMqtt) {
+  if (line == "TLS?" && linkLocalAllowed()) {
     tlsSelfTest();
     return;
   }
-  if (line == "PERF?" && !dispatchFromMqtt) {
+  if (line == "PERF?" && linkLocalAllowed()) {
     StateLock lock;
     gfxPrintPerf("PERF");
     return;
   }
-  if (line.startsWith("OLEDHZ") && !dispatchFromMqtt) {
+  if (line.startsWith("OLEDHZ") && linkLocalAllowed()) {
     // OLEDHZ? = tampilkan, OLEDHZ=800000 = coba + simpan, OLEDHZ=0 = kembali ke bawaan.
     if (line == "OLEDHZ?") {
       Serial.printf("[OLED] I2C aktif %u Hz (bawaan %u)\n", (unsigned)oledClockHz, (unsigned)OLED_I2C_CLOCK_HZ);
@@ -613,7 +614,7 @@ void linkDispatchLine(const String& line) {
     Serial.printf("[OLED] I2C %u Hz disimpan. Bila layar rusak/bergaris: OLEDHZ=0\n", (unsigned)oledClockHz);
     return;
   }
-  if (line == "BAT?" && !dispatchFromMqtt) {
+  if (line == "BAT?" && linkLocalAllowed()) {
     batterySample();
     batteryPrintDiag();
     return;
@@ -636,6 +637,11 @@ void linkDispatchLine(const String& line) {
     return;
   }
   if (line[0] != '{') {
+    if (dispatchFromBle && !authBle) {  // V3.62.0: perintah teks lewat BLE wajib AUTH
+      Serial.println("[LINK] Perintah BLE ditolak. Belum AUTH.");
+      linkSend("{\"t\":\"nack\",\"why\":\"unauthorized\"}");
+      return;
+    }
     if (line.length() == 1) {
       StateLock lock;
       markUserActivity();
@@ -671,18 +677,19 @@ void linkDispatchLine(const String& line) {
   if (strcmp(t, "auth") == 0) {
     const char* token = doc["token"] | "";
     if (cfgAuthToken.length() == 0) {
-      isAuthorized = false;
+      linkSetAuthorized(false);
       abotLog("WARN", "AUTH GAGAL. Token belum diatur di NVS. Gunakan SET auth=... via Serial.");
       linkSend("{\"t\":\"auth_fail\",\"why\":\"no_token_configured\"}");
       return;
     }
     if (strcmp(token, cfgAuthToken.c_str()) == 0) {
-      isAuthorized = true;
+      linkSetAuthorized(true);
       hpConnected = true;
       abotLog("INFO", "AUTH OK. HP terhubung & diotorisasi.");
       linkSend("{\"t\":\"auth_ok\"}");
     } else {
-      isAuthorized = false;
+      // V3.62.0: token salah TIDAK mencabut izin yang sudah sah (cegah "tendang" app
+      // lewat AUTH palsu di topik yang sama).
       abotLog("WARN", "AUTH GAGAL. Token salah.");
       linkSend("{\"t\":\"auth_fail\",\"why\":\"bad_token\"}");
     }
@@ -691,7 +698,7 @@ void linkDispatchLine(const String& line) {
 
   // ping/status read-only: dibutuhkan halaman BLE Diagnostic sebelum AUTH.
   const bool isPublic = (strcmp(t, "ping") == 0) || (strcmp(t, "status") == 0);
-  if (!isAuthorized && !isPublic) {
+  if (!linkAuthorized() && !isPublic) {
     abotLog("WARN", "Perintah ditolak. Belum AUTH.");
     linkSend("{\"t\":\"nack\",\"why\":\"unauthorized\"}");
     return;
@@ -844,7 +851,7 @@ void linkSendStatusNow() {
            "{\"t\":\"status\",\"route\":%d,\"trip\":%d,\"prog\":%.0f,\"step\":%d,\"heap\":%u,\"auth\":%d,"
            "\"batt\":%d,\"chg\":%d,\"bmv\":%d,\"bsrc\":\"%s\"}",
            routeReady ? 1 : 0, tripActive ? 1 : 0, simulatedRouteDistance,
-           activeStep, (unsigned)ESP.getFreeHeap(), isAuthorized ? 1 : 0,
+           activeStep, (unsigned)ESP.getFreeHeap(), (authMqtt || authBle) ? 1 : 0,
            batteryReportPercent(), batteryReportCharging(), (int)batMilliVolts, batterySource());
   linkSend(String(buf));
 }

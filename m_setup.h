@@ -586,7 +586,7 @@ void setupUpdate() {
           setupGoto(SETUP_WIFI_FAIL);
         }
       } else if (setupServerState == STEP_RUN) {
-        if (isAuthorized) {
+        if (authMqtt || authBle) {  // V3.62.0: AUTH per jalur
           setupServerState = STEP_OK;
           setupSendStatus("server", "ok");
         } else if (now - setupWifiOkAt > 60000) {

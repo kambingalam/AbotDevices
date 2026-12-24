@@ -23,6 +23,26 @@
        sama langsung dibacakan Google (dipecah <= 100 huruf seperti dulu).
      • Edge gagal 2x berturut-turut -> Google dipakai 10 menit, lalu Edge dicoba lagi.
      • Kode Worker: folder ABOT_TTS_Edge_Worker (worker.js + panduan).
+     • Keamanan: AUTH kini per jalur. Dulu satu tanda dipakai bersama MQTT/BLE/
+       Serial dan tidak pernah dicabut, sehingga setelah HP login sekali siapa pun
+       di topik MQTT yang sama atau lewat BLE bisa memberi perintah tanpa token.
+       MQTT dicabut tiap ABOT tersambung ulang ke broker (app otomatis AUTH ulang),
+       BLE dicabut saat Bluetooth putus, Serial tetap tepercaya (kabel fisik).
+     • BLE: perintah huruf tunggal dan TLS?/PERF?/BAT?/OLEDHZ= wajib AUTH dulu
+       (ping/status tetap terbuka untuk halaman diagnosa BLE di aplikasi).
+     • Rute dari HP: titik yang bukan pasangan [lon, lat] dilewati.
+     • TTS lebih cepat: ABOT ke Worker lewat HTTP dengan tanda tangan
+       HMAC-SHA256 (berlaku 5 menit, terikat ke teksnya), bukan HTTPS + kunci.
+       Hemat +-2 s jabat tangan TLS per potongan, dan kunci tidak lagi
+       tercetak di log. Sebelum jam NTP sinkron tetap HTTPS + kunci.
+       Butuh worker.js V1.2.
+     • Teks ikut suara: kalimat di layar, kartu kuis/trivia, cuaca, dan
+       subtitle baru muncul saat suara pertama terdengar (dulu teks tampil
+       +-3 s lebih dulu). Selama menunggu, wajah tetap berpikir; volume
+       tetap diterapkan sebelum bicara.
+     • Gaya bicara baru: bahasa lisan sehari-hari yang natural, ringkas, boleh
+       blak-blakan, tanpa basa-basi dan tanpa lebay (prompt AI + companion).
+       Soal kuis diminta menarik, bukan hitungan sepele.
 
    V3.61.1 PERUBAHAN (perbaikan bug + performa, dasar 3.61.0):
      • Bug: status kuis menggantung. Soal yang tidak dijawab membuat perintah

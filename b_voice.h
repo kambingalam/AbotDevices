@@ -22,6 +22,15 @@ static void voiceEmotion(CharacterEmotion e) {
   setCharacterEmotion(e);
 }
 
+// V3.62.0 (L2): tampilan jawaban AI (kartu kuis, cuaca, peta, subtitle) baru
+// diterapkan saat suara pertama terdengar, jadi teks tidak lagi mendahului
+// suara. Selama menunggu, wajah tetap "berpikir".
+static VoiceAct voicePendingAct;
+static void voiceApplyPending() {
+  voiceThinkOff();
+  voiceApply(voicePendingAct);
+}
+
 // V3.61.0: pengguna minta soal kuis diulang ("pertanyaannya apa?", "ulangi",
 // "gak dengar"). Sebelumnya permintaan ini dikirim ke LLM yang malah membuat
 // soal baru. Sekarang soal yang tersimpan dibacakan ulang tanpa LLM.
@@ -203,9 +212,8 @@ static void voiceProcess() {
     }
   }
 
-  voiceThinkOff();
-
   if (!ok) {
+    voiceThinkOff();
     Serial.printf("[VOICE] LLM gagal (HTTP %d)\n", lastLlmHttp);
     if (quizWaitingAnswer) {
       say = quizKeywordFallback(transcript);
@@ -232,8 +240,11 @@ static void voiceProcess() {
   Serial.printf("[VOICE] LLM OK (show=%s mood=%s): %s\n",
                 act.show.c_str(), act.mood.c_str(), act.say.c_str());
 
-  voiceApply(act);
+  voiceApplyVolume(act);
+  voicePendingAct = act;
+  ttsStartHook = voiceApplyPending;  // V3.62.0 (L2)
   speakText(act.say);
+  ttsRunStartHook();  // suara gagal / mute: tampilan tetap diterapkan
   if (act.more) storyContinue(transcript, act);
   voiceEmotion(CHARACTER_DEFAULT);
 }

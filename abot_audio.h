@@ -1,4 +1,8 @@
 #pragma once
+// V3.62.0: HMAC-SHA256 untuk tanda tangan TTS Edge. Core 4.x (mbedTLS 4/PSA)
+// tidak lagi punya mbedtls_md_hmac(); pakai library Hash bawaan core.
+#include <SHA2Builder.h>
+#include <HMACBuilder.h>
 
 static void voiceTask(void* pv);
 
@@ -114,6 +118,7 @@ void ampUpdate() {
 volatile bool ttsActive = false;
 volatile bool voicePipelineActive = false;
 volatile bool ttsEof = false;
+volatile bool ttsAudioHeard = false;  // V3.62.0: diset callback "syncword found" (z_main.h)
 volatile bool ttsStop = false;
 volatile bool speakAborted = false;
 
@@ -368,6 +373,65 @@ static String ttsUrlEncode(const String& s) {
   return out;
 }
 
+// V3.62.0 (L1): ke Worker lewat HTTP biasa, tanpa jabat tangan TLS (+-2 s per
+// potongan di ESP32). Kunci TIDAK ikut dikirim: yang dikirim tanda tangan
+// HMAC-SHA256(kunci, waktu + "\n" + teks), berlaku 5 menit dan hanya untuk teks
+// itu, jadi kunci juga tidak lagi tercetak di log. Sebelum jam NTP sinkron,
+// jalur lama (HTTPS + kunci) yang dipakai.
+static String ttsEdgeSignature(const String& ts, const String& text) {
+  const String msg = ts + "\n" + text;
+  SHA256Builder sha256;
+  HMACBuilder hmac(&sha256);
+  if (hmac.getHashSize() != 32) return "";
+  hmac.setKey((const uint8_t*)cfgTtsKey.c_str(), cfgTtsKey.length());
+  hmac.begin();
+  hmac.add((const uint8_t*)msg.c_str(), msg.length());
+  hmac.calculate();
+  uint8_t mac[32];
+  hmac.getBytes(mac);
+  static const char HEX_LOWER[] = "0123456789abcdef";
+  String out;
+  out.reserve(33);
+  for (int i = 0; i < 16; i++) {  // 128 bit pertama sudah cukup
+    out += HEX_LOWER[mac[i] >> 4];
+    out += HEX_LOWER[mac[i] & 15];
+  }
+  return out;
+}
+
+static String ttsEdgeUrl(const String& text) {
+  const time_t now = time(nullptr);
+  if (now > 1700000000 && cfgTtsUrl.startsWith("https://")) {
+    const String ts = String((unsigned long)now);
+    const String sig = ttsEdgeSignature(ts, text);
+    if (sig.length() == 32) {
+      return "http://" + cfgTtsUrl.substring(8) + "/tts?t=" + ts + "&s=" + sig +
+             "&text=" + ttsUrlEncode(text);
+    }
+  }
+  return cfgTtsUrl + "/tts?k=" + ttsUrlEncode(cfgTtsKey) + "&text=" + ttsUrlEncode(text);
+}
+
+// V3.62.0 (L2): kalimat di layar (currentTtsPart) baru diganti saat suara potongan
+// itu benar-benar terdengar, bukan saat mulai menyambung. ttsStartHook (sekali
+// pakai) dipanggil pada saat yang sama, misalnya untuk menampilkan kartu kuis.
+static String currentTtsPart = "";
+static void (*ttsStartHook)() = nullptr;
+
+static void ttsRunStartHook() {
+  void (*hook)() = ttsStartHook;
+  ttsStartHook = nullptr;
+  if (hook) hook();
+}
+
+static void ttsMarkAudible(const String& part) {
+  {
+    StateLock lock;
+    currentTtsPart = part;
+  }
+  ttsRunStartHook();
+}
+
 // V3.61.0: ESP32-audioI2S 4.x mengantre event (termasuk EOF) dan baru
 // mengirimkannya di awal panggilan loop() BERIKUTNYA. Saat sebuah potongan
 // selesai, speakChunk() keluar lewat "!isRunning()" sebelum EOF terkirim, lalu
@@ -386,10 +450,11 @@ static void ttsDrainEvents() {
 static bool speakChunk(const String& s, bool viaEdge = false) {
   ttsDrainEvents();
   ttsEof = false;
+  ttsAudioHeard = false;
   ampWake();
   bool connected;
   if (viaEdge) {
-    const String url = cfgTtsUrl + "/tts?k=" + ttsUrlEncode(cfgTtsKey) + "&text=" + ttsUrlEncode(s);
+    const String url = ttsEdgeUrl(s);
     connected = audioI2S.connecttohost(url.c_str());
   } else {
     connected = audioI2S.connecttospeech(s.c_str(), "id");
@@ -401,9 +466,19 @@ static bool speakChunk(const String& s, bool viaEdge = false) {
   const unsigned long startLimit = viaEdge ? TTS_EDGE_START_MS : 6000;
   const unsigned long t0 = millis();
   bool started = false;
+  bool audible = false;
+  unsigned long startedAt = 0;
   while (millis() - t0 < 35000) {
     audioI2S.loop();
-    if (audioI2S.isRunning()) started = true;
+    if (!started && audioI2S.isRunning()) {
+      started = true;
+      startedAt = millis();
+    }
+    // V3.62.0 (L2): MP3 mulai didekode (atau cadangan 1,5 s) = suara terdengar.
+    if (started && !audible && (ttsAudioHeard || millis() - startedAt > 1500)) {
+      audible = true;
+      ttsMarkAudible(s);
+    }
     if (ttsEof) break;
     if (ttsStop) {
       audioI2S.stopSong();
@@ -421,10 +496,9 @@ static bool speakChunk(const String& s, bool viaEdge = false) {
   }
   ttsDrainEvents();  // ambil EOF potongan ini sekarang, jangan biarkan basi
   ttsEof = false;
+  if (started && !audible) ttsMarkAudible(s);  // potongan sangat pendek
   return true;
 }
-
-static String currentTtsPart = "";
 
 static bool speakText(const String& text) {
   if (volumeLevel == 0) {
@@ -439,16 +513,16 @@ static bool speakText(const String& text) {
   int n = edge ? splitSpeech(text, parts, 12, 120, 220) : splitSpeech(text, parts, 12);
   Serial.printf("[TTS] Speak %d bagian (%s)\n", n, edge ? "Edge" : "Google");
 
+  {
+    StateLock lock;
+    currentTtsPart = "";  // V3.62.0 (L2): teks muncul saat suara terdengar
+  }
   ttsActive = true;
   ttsStop = false;
   speakAborted = false;
   bool ok = false;
 
   for (int i = 0; i < n && !ttsStop; i++) {
-    {
-      StateLock lock;
-      currentTtsPart = parts[i];
-    }
     if (edge && ttsEdgeAvailable()) {
       const bool edgeOk = speakChunk(parts[i], true);
       ttsEdgeResult(edgeOk);
@@ -462,10 +536,6 @@ static bool speakText(const String& text) {
     String sub[6];
     const int m = splitSpeech(parts[i], sub, 6);
     for (int j = 0; j < m && !ttsStop; j++) {
-      if (m > 1) {
-        StateLock lock;
-        currentTtsPart = sub[j];
-      }
       if (speakChunk(sub[j])) ok = true;
     }
   }

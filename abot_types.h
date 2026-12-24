@@ -412,7 +412,6 @@ constexpr unsigned long LINK_MQTT_LOCK_WAIT_MS = 100;
 unsigned long mqttLastReconnectAttempt = 0;
 unsigned long mqttBackoffMs = MQTT_RECONNECT_INTERVAL_MS;
 
-bool isAuthorized = false;
 bool linkEnabled = true;
 bool linkRouteReceived = false;
 bool hpConnected = false;
@@ -420,6 +419,27 @@ bool hpConnected = false;
 // Dipakai untuk menolak ota_start dari MQTT (hanya boleh via Serial).
 bool dispatchFromMqtt = false;
 bool dispatchFromBle = false;            // V3.57.0: pesan sedang diproses dari BLE
+// V3.62.0: AUTH per jalur. Dulu satu tanda isAuthorized dipakai bersama MQTT/BLE/
+// Serial dan tidak pernah dicabut, sehingga setelah HP login sekali, siapa pun di
+// topik MQTT yang sama atau lewat BLE bisa mengirim perintah tanpa token.
+//  - MQTT : dicabut tiap ABOT tersambung ulang ke broker (app AUTH ulang saat "online").
+//  - BLE  : dicabut saat Bluetooth terputus.
+//  - Serial: tepercaya (butuh kabel fisik; SET/CFG juga tanpa token).
+bool authMqtt = false;
+bool authBle = false;
+inline bool linkAuthorized() {
+  if (dispatchFromMqtt) return authMqtt;
+  if (dispatchFromBle) return authBle;
+  return true;  // Serial
+}
+inline void linkSetAuthorized(bool ok) {
+  if (dispatchFromMqtt) authMqtt = ok;
+  else if (dispatchFromBle) authBle = ok;
+}
+// Perintah lokal (diagnosa, huruf tunggal): Serial bebas, BLE wajib AUTH, MQTT ditolak.
+inline bool linkLocalAllowed() {
+  return !dispatchFromMqtt && (!dispatchFromBle || authBle);
+}
 // V3.57.0: mode SETUP pertama kali (m_setup.h)
 volatile bool setupModeActive = false;
 volatile bool setupPaired = false;

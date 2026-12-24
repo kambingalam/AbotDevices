@@ -51,7 +51,7 @@ static void bleHandleLine(String line) {
   // diatur (provisioning pertama) atau HP sudah AUTH.
   const bool isCfg = line.startsWith("SET ") || line == "CFG?" || line == "CFG CLEAR";
   // V3.57.0: saat SETUP, SET/CFG lewat BLE hanya setelah pairing dikonfirmasi tombol.
-  if (isCfg && ((cfgAuthToken.length() > 0 && !isAuthorized) || (setupModeActive && !setupPaired))) {
+  if (isCfg && ((cfgAuthToken.length() > 0 && !authBle) || (setupModeActive && !setupPaired))) {
     linkSend("{\"t\":\"nack\",\"why\":\"unauthorized\"}");
     return;
   }
@@ -124,6 +124,7 @@ void bleBegin() {
   });
   bleStream.onDisconnect([](const BLEConnInfo&, uint8_t reason) {
     bleClientConnected = false;
+    authBle = false;  // V3.62.0
     Serial.printf("[BLE] HP terputus (0x%02X)\n", (unsigned)reason);
     // BLEStream mengiklankan ulang otomatis setelah putus.
   });
@@ -142,6 +143,7 @@ void bleBegin() {
 void bleShutdown() {
   if (!bleStarted) return;
   bleClientConnected = false;
+  authBle = false;  // V3.62.0
   bleStarted = false;
   bleStream.end();
   BLE.end(false);  // false: BLE masih bisa dinyalakan lagi tanpa reboot
@@ -169,6 +171,7 @@ class BleServerCallbacks : public BLEServerCallbacks {
   }
   void onDisconnect(BLEServer* server) override {
     bleClientConnected = false;
+    authBle = false;  // V3.62.0
     bleRxBuffer = "";
     Serial.println("[BLE] HP terputus");
     // Bisa terpanggil saat bleShutdown() menghancurkan server: jangan sentuh.
@@ -264,6 +267,7 @@ void bleBegin() {
 void bleShutdown() {
   if (bleServer == nullptr) return;
   bleClientConnected = false;
+  authBle = false;  // V3.62.0
   bleTxChar = nullptr;
   bleServer = nullptr;
   BLEDevice::deinit(true);
